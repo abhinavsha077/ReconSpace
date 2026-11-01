@@ -17,6 +17,7 @@ from .ai_advisor import (
     AIProviderConfig,
     ai_review_to_json,
     build_advisor_prompt,
+    detect_available_clis,
     query_ai_advisor,
     render_ai_review_markdown,
 )
@@ -72,6 +73,7 @@ class AuditState:
 
 STATE = AuditState()
 TOKEN = secrets.token_urlsafe(24)
+EXECUTE_CLEANUP_ROUTE = "/api/execute-cleanup"
 
 
 def _reject_json_constant(value: str) -> None:
@@ -590,43 +592,68 @@ function getPreScanHub(name){
     let savedProvider = localStorage.getItem('rs_ai_provider') || 'heuristic';
     let savedModel = localStorage.getItem('rs_ai_model') || '';
     let savedEndpoint = localStorage.getItem('rs_ai_endpoint') || '';
+    let savedCliCmd = localStorage.getItem('rs_ai_cli_cmd') || '';
+    let savedCliArgs = localStorage.getItem('rs_ai_cli_args') || '';
+    const isCliPre = ['antigravity','ags','codex','gemini_cli','claude_cli','custom_cli'].includes(savedProvider);
 
     return `<div style="margin-top:20px" class="zoom-stage">
       <div class="hub-hero">
         <div class="hub-orb" style="background:linear-gradient(135deg,#2c8394,#65bbcc)">✦</div>
         <div>
           <h2>AI Audit Advisor</h2>
-          <p>Triage Windows telemetry with an intelligent AI systems analyst. Supports OpenAI-compatible endpoints, Anthropic Claude, Google Gemini, Ollama (local LLM), and built-in offline heuristics.</p>
+          <p>Triage Windows telemetry with an intelligent AI systems analyst. Supports local CLI agents (Antigravity/AGS, Codex, Gemini CLI) with zero extra API keys, OpenAI-compatible endpoints, Anthropic Claude, Google Gemini, Ollama (local LLM), and built-in offline heuristics.</p>
         </div>
       </div>
 
       <!-- Configuration Card (available before and after scan) -->
       <div class="panel" style="margin-top:20px;padding:20px">
         <h3 style="margin-top:0;font-size:16px;font-weight:750">AI Advisor Configuration &amp; Setup</h3>
-        <p class="small" style="margin-bottom:12px">Configure your AI engine below. Settings persist locally in your browser with zero background network pingbacks.</p>
+        <p class="small" style="margin-bottom:12px">Configure your AI engine below. Use local CLI agents (Antigravity/AGS, Codex CLI) to run without an extra API key, or connect cloud APIs.</p>
+        <div id="aiDetectedClisPre" style="margin-bottom:14px;display:flex;gap:6px;flex-wrap:wrap"></div>
         <div class="grid" style="grid-template-columns:repeat(auto-fit, minmax(220px, 1fr));gap:14px;margin-top:14px">
           <div>
             <label style="display:block;font-size:12px;font-weight:600;margin-bottom:4px">AI Engine / Provider</label>
             <select id="aiProviderSelectPre" style="width:100%;padding:7px;border-radius:6px;background:var(--card);color:var(--fg);border:1px solid var(--border)" onchange="onAIProviderChange(this.value);localStorage.setItem('rs_ai_provider',this.value)">
               <option value="heuristic" ${savedProvider==='heuristic'?'selected':''}>Offline Heuristic Engine (No Key Required)</option>
-              <option value="openai" ${savedProvider==='openai'?'selected':''}>OpenAI / OpenRouter / Groq</option>
-              <option value="anthropic" ${savedProvider==='anthropic'?'selected':''}>Anthropic Claude</option>
-              <option value="gemini" ${savedProvider==='gemini'?'selected':''}>Google Gemini</option>
-              <option value="ollama" ${savedProvider==='ollama'?'selected':''}>Ollama (Local LLM)</option>
+              <optgroup label="Local CLI Agents (Zero Extra API Key)">
+                <option value="antigravity" ${savedProvider==='antigravity'||savedProvider==='ags'?'selected':''}>✦ Antigravity / AGS CLI (Local Session)</option>
+                <option value="codex" ${savedProvider==='codex'?'selected':''}>✦ OpenAI Codex CLI (Local Session)</option>
+                <option value="gemini_cli" ${savedProvider==='gemini_cli'?'selected':''}>✦ Google Gemini CLI (Local Session)</option>
+                <option value="claude_cli" ${savedProvider==='claude_cli'?'selected':''}>✦ Anthropic Claude CLI (Local Session)</option>
+                <option value="custom_cli" ${savedProvider==='custom_cli'?'selected':''}>✦ Custom Agent CLI (Local Executable)</option>
+              </optgroup>
+              <optgroup label="Cloud API Providers (API Key Required)">
+                <option value="openai" ${savedProvider==='openai'?'selected':''}>OpenAI / OpenRouter / Groq</option>
+                <option value="anthropic" ${savedProvider==='anthropic'?'selected':''}>Anthropic Claude</option>
+                <option value="gemini" ${savedProvider==='gemini'?'selected':''}>Google Gemini</option>
+                <option value="ollama" ${savedProvider==='ollama'?'selected':''}>Ollama (Local LLM HTTP)</option>
+              </optgroup>
             </select>
           </div>
-          <div id="aiKeyBoxPre" style="${savedProvider==='heuristic'||savedProvider==='ollama'?'display:none':''}">
+          <div id="aiKeyBoxPre" style="${savedProvider==='heuristic'||savedProvider==='ollama'||isCliPre?'display:none':''}">
             <label style="display:block;font-size:12px;font-weight:600;margin-bottom:4px">API Key (Saved locally)</label>
             <input type="password" id="aiApiKeyInputPre" value="${esc(savedKey)}" placeholder="sk-..." style="width:100%;padding:7px;border-radius:6px;background:var(--card);color:var(--fg);border:1px solid var(--border)" onchange="localStorage.setItem('rs_ai_key', this.value.trim())">
+          </div>
+          <div id="aiCliBoxPre" style="${isCliPre?'':'display:none'}">
+            <label style="display:block;font-size:12px;font-weight:600;margin-bottom:4px">CLI Executable / Path (Auto-detected if empty)</label>
+            <input type="text" id="aiCliCommandInputPre" value="${esc(savedCliCmd)}" placeholder="Auto-detected or custom path" style="width:100%;padding:7px;border-radius:6px;background:var(--card);color:var(--fg);border:1px solid var(--border)" onchange="localStorage.setItem('rs_ai_cli_cmd', this.value.trim())">
+          </div>
+          <div id="aiCliArgsBoxPre" style="${isCliPre?'':'display:none'}">
+            <label style="display:block;font-size:12px;font-weight:600;margin-bottom:4px">CLI Extra Arguments (Optional)</label>
+            <input type="text" id="aiCliArgsInputPre" value="${esc(savedCliArgs)}" placeholder="e.g. --profile fast" style="width:100%;padding:7px;border-radius:6px;background:var(--card);color:var(--fg);border:1px solid var(--border)" onchange="localStorage.setItem('rs_ai_cli_args', this.value.trim())">
           </div>
           <div id="aiModelBoxPre">
             <label style="display:block;font-size:12px;font-weight:600;margin-bottom:4px">Model Override (Optional)</label>
             <input type="text" id="aiModelInputPre" value="${esc(savedModel)}" placeholder="Default for provider" style="width:100%;padding:7px;border-radius:6px;background:var(--card);color:var(--fg);border:1px solid var(--border)" onchange="localStorage.setItem('rs_ai_model', this.value.trim())">
           </div>
-          <div id="aiEndpointBoxPre" style="${savedProvider==='heuristic'?'display:none':''}">
+          <div id="aiEndpointBoxPre" style="${savedProvider==='heuristic'||isCliPre?'display:none':''}">
             <label style="display:block;font-size:12px;font-weight:600;margin-bottom:4px">Custom Endpoint (Optional)</label>
             <input type="text" id="aiEndpointInputPre" value="${esc(savedEndpoint)}" placeholder="Default provider API URL" style="width:100%;padding:7px;border-radius:6px;background:var(--card);color:var(--fg);border:1px solid var(--border)" onchange="localStorage.setItem('rs_ai_endpoint', this.value.trim())">
           </div>
+        </div>
+
+        <div id="aiCliBannerPre" style="${isCliPre?'':'display:none'};margin-top:12px;padding:10px 14px;border-radius:8px;background:rgba(44,131,148,0.15);border:1px solid #2c8394;font-size:12px;color:var(--fg)">
+          <b>⚡ Zero-API-Key Local Agent Mode:</b> Runs directly through your local CLI agent without requiring an external paid API key or token.
         </div>
 
         <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-top:16px;padding-top:14px;border-top:1px solid var(--border)">
@@ -864,6 +891,7 @@ function applyPage(name,updateHistory=true){
   if(REPORT&&page.views.length&&name!=='home'&&!guided)switchTab(page.views[0],false);
   if(name==='settings')$('.advanced').open=true;
   else if(name==='home')$('.advanced').open=false;
+  if(name==='ai'){ renderDetectedCLIs(); onAIProviderChange(localStorage.getItem('rs_ai_provider')||'heuristic'); }
   if(updateHistory&&location.hash!=='#'+name)history.pushState(null,'','#'+name);
 
   window.scrollTo({top:0,behavior:'instant'});
@@ -2470,15 +2498,31 @@ let AI_RESULT = null;
 let AI_RUNNING = false;
 let AI_CATEGORY_FILTER = 'all';
 
+const CLI_LIST = ['antigravity', 'ags', 'codex', 'gemini_cli', 'claude_cli', 'custom_cli'];
+let DETECTED_CLIS = [];
+
 function onAIProviderChange(val){
   localStorage.setItem('rs_ai_provider', val);
+  const isCli = CLI_LIST.includes(val);
   ['#aiKeyBox', '#aiKeyBoxPre'].forEach(id=>{
     let el = $(id);
-    if(el) el.style.display = (val === 'heuristic' || val === 'ollama') ? 'none' : '';
+    if(el) el.style.display = (val === 'heuristic' || val === 'ollama' || isCli) ? 'none' : '';
   });
   ['#aiEndpointBox', '#aiEndpointBoxPre'].forEach(id=>{
     let el = $(id);
-    if(el) el.style.display = val === 'heuristic' ? 'none' : '';
+    if(el) el.style.display = (val === 'heuristic' || isCli) ? 'none' : '';
+  });
+  ['#aiCliBox', '#aiCliBoxPre'].forEach(id=>{
+    let el = $(id);
+    if(el) el.style.display = isCli ? '' : 'none';
+  });
+  ['#aiCliArgsBox', '#aiCliArgsBoxPre'].forEach(id=>{
+    let el = $(id);
+    if(el) el.style.display = isCli ? '' : 'none';
+  });
+  ['#aiCliBanner', '#aiCliBannerPre'].forEach(id=>{
+    let el = $(id);
+    if(el) el.style.display = isCli ? '' : 'none';
   });
   ['#aiModelInput', '#aiModelInputPre'].forEach(id=>{
     let modelInput = $(id);
@@ -2487,7 +2531,56 @@ function onAIProviderChange(val){
       else if(val === 'anthropic') modelInput.placeholder = 'claude-3-5-sonnet-20241022';
       else if(val === 'gemini') modelInput.placeholder = 'gemini-1.5-flash';
       else if(val === 'ollama') modelInput.placeholder = 'llama3:latest';
+      else if(val === 'codex') modelInput.placeholder = 'default (or gpt-4o / o3-mini)';
+      else if(val === 'antigravity' || val === 'ags') modelInput.placeholder = 'default (Antigravity session)';
+      else if(val === 'gemini_cli') modelInput.placeholder = 'default (gemini-1.5-flash)';
+      else if(val === 'claude_cli') modelInput.placeholder = 'default (claude-3-5-sonnet)';
+      else if(val === 'custom_cli') modelInput.placeholder = 'default for CLI';
     }
+  });
+}
+
+function selectAIProvider(val, path){
+  ['#aiProviderSelect', '#aiProviderSelectPre'].forEach(id=>{
+    let el = $(id);
+    if(el) el.value = val;
+  });
+  if(path){
+    ['#aiCliCommandInput', '#aiCliCommandInputPre'].forEach(id=>{
+      let el = $(id);
+      if(el) el.value = path;
+    });
+    try{ localStorage.setItem('rs_ai_cli_cmd', path); }catch(e){}
+  }
+  onAIProviderChange(val);
+}
+
+async function loadDetectedCLIs(){
+  try{
+    let resp = await fetch('/api/ai-clis?token=' + encodeURIComponent(token));
+    if(!resp.ok) return;
+    let data = await resp.json();
+    DETECTED_CLIS = data.clis || [];
+    renderDetectedCLIs();
+  }catch(e){}
+}
+
+function renderDetectedCLIs(){
+  if(!DETECTED_CLIS || !DETECTED_CLIS.length) return;
+  ['#aiDetectedClis', '#aiDetectedClisPre'].forEach(boxId=>{
+    let container = $(boxId);
+    if(!container) return;
+    let available = DETECTED_CLIS.filter(c => c.available);
+    if(!available.length){
+      container.innerHTML = '<span class="small" style="color:var(--muted)">No installed AI CLIs detected on PATH; offline heuristic engine and cloud API options ready.</span>';
+      return;
+    }
+    container.innerHTML = '<span style="font-size:11px;font-weight:700;color:var(--muted);align-self:center;margin-right:4px">Detected On This PC:</span>' +
+      available.map(c => `
+        <button type="button" class="chip safe" style="cursor:pointer;font-size:11px;padding:3px 8px" onclick="selectAIProvider('${c.id}', '${esc(c.path).replace(/\\/g, '\\\\')}')" title="${esc(c.path)} — click to select">
+          ✓ ${esc(c.name)}
+        </button>
+      `).join('');
   });
 }
 
@@ -2539,6 +2632,12 @@ async function runAIReview(){
   let endpoint = ($('#aiEndpointInput') && $('#aiEndpointInput').value.trim()) ||
                  ($('#aiEndpointInputPre') && $('#aiEndpointInputPre').value.trim()) ||
                  localStorage.getItem('rs_ai_endpoint') || '';
+  let cliCmd = ($('#aiCliCommandInput') && $('#aiCliCommandInput').value.trim()) ||
+               ($('#aiCliCommandInputPre') && $('#aiCliCommandInputPre').value.trim()) ||
+               localStorage.getItem('rs_ai_cli_cmd') || '';
+  let cliArgs = ($('#aiCliArgsInput') && $('#aiCliArgsInput').value.trim()) ||
+                ($('#aiCliArgsInputPre') && $('#aiCliArgsInputPre').value.trim()) ||
+                localStorage.getItem('rs_ai_cli_args') || '';
   let redact = true;
   if($('#aiRedactToggle')) redact = $('#aiRedactToggle').checked;
   else if($('#aiRedactTogglePre')) redact = $('#aiRedactTogglePre').checked;
@@ -2548,6 +2647,8 @@ async function runAIReview(){
     if(apiKey) localStorage.setItem('rs_ai_key', apiKey);
     if(model) localStorage.setItem('rs_ai_model', model);
     if(endpoint) localStorage.setItem('rs_ai_endpoint', endpoint);
+    if(cliCmd) localStorage.setItem('rs_ai_cli_cmd', cliCmd);
+    if(cliArgs) localStorage.setItem('rs_ai_cli_args', cliArgs);
   }catch(e){}
 
   if(!REPORT){
@@ -2567,6 +2668,8 @@ async function runAIReview(){
         api_key: apiKey,
         model: model,
         endpoint: endpoint,
+        cli_command: cliCmd,
+        cli_args: cliArgs,
         redact: redact,
         report: REPORT
       })
@@ -2643,6 +2746,9 @@ function aiReviewView(){
   let savedProvider = localStorage.getItem('rs_ai_provider') || 'heuristic';
   let savedModel = localStorage.getItem('rs_ai_model') || '';
   let savedEndpoint = localStorage.getItem('rs_ai_endpoint') || '';
+  let savedCliCmd = localStorage.getItem('rs_ai_cli_cmd') || '';
+  let savedCliArgs = localStorage.getItem('rs_ai_cli_args') || '';
+  const isCli = ['antigravity','ags','codex','gemini_cli','claude_cli','custom_cli'].includes(savedProvider);
 
   let html = `
     <div class="hub-hero">
@@ -2656,29 +2762,51 @@ function aiReviewView(){
     <!-- Configuration Card -->
     <div class="panel" style="margin-top:20px;padding:20px">
       <h3 style="margin-top:0;font-size:16px;font-weight:750">AI Advisor Configuration</h3>
+      <div id="aiDetectedClis" style="margin-bottom:14px;display:flex;gap:6px;flex-wrap:wrap"></div>
       <div class="grid" style="grid-template-columns:repeat(auto-fit, minmax(220px, 1fr));gap:14px;margin-top:14px">
         <div>
           <label style="display:block;font-size:12px;font-weight:600;margin-bottom:4px">AI Engine / Provider</label>
           <select id="aiProviderSelect" style="width:100%;padding:7px;border-radius:6px;background:var(--card);color:var(--fg);border:1px solid var(--border)" onchange="onAIProviderChange(this.value)">
             <option value="heuristic" ${savedProvider==='heuristic'?'selected':''}>Offline Heuristic Engine (No Key Required)</option>
-            <option value="openai" ${savedProvider==='openai'?'selected':''}>OpenAI / OpenRouter / Groq</option>
-            <option value="anthropic" ${savedProvider==='anthropic'?'selected':''}>Anthropic Claude</option>
-            <option value="gemini" ${savedProvider==='gemini'?'selected':''}>Google Gemini</option>
-            <option value="ollama" ${savedProvider==='ollama'?'selected':''}>Ollama (Local LLM)</option>
+            <optgroup label="Local CLI Agents (Zero Extra API Key)">
+              <option value="antigravity" ${savedProvider==='antigravity'||savedProvider==='ags'?'selected':''}>✦ Antigravity / AGS CLI (Local Session)</option>
+              <option value="codex" ${savedProvider==='codex'?'selected':''}>✦ OpenAI Codex CLI (Local Session)</option>
+              <option value="gemini_cli" ${savedProvider==='gemini_cli'?'selected':''}>✦ Google Gemini CLI (Local Session)</option>
+              <option value="claude_cli" ${savedProvider==='claude_cli'?'selected':''}>✦ Anthropic Claude CLI (Local Session)</option>
+              <option value="custom_cli" ${savedProvider==='custom_cli'?'selected':''}>✦ Custom Agent CLI (Local Executable)</option>
+            </optgroup>
+            <optgroup label="Cloud API Providers (API Key Required)">
+              <option value="openai" ${savedProvider==='openai'?'selected':''}>OpenAI / OpenRouter / Groq</option>
+              <option value="anthropic" ${savedProvider==='anthropic'?'selected':''}>Anthropic Claude</option>
+              <option value="gemini" ${savedProvider==='gemini'?'selected':''}>Google Gemini</option>
+              <option value="ollama" ${savedProvider==='ollama'?'selected':''}>Ollama (Local LLM HTTP)</option>
+            </optgroup>
           </select>
         </div>
-        <div id="aiKeyBox" style="${savedProvider==='heuristic'||savedProvider==='ollama'?'display:none':''}">
+        <div id="aiKeyBox" style="${savedProvider==='heuristic'||savedProvider==='ollama'||isCli?'display:none':''}">
           <label style="display:block;font-size:12px;font-weight:600;margin-bottom:4px">API Key (Saved locally)</label>
           <input type="password" id="aiApiKeyInput" value="${esc(savedKey)}" placeholder="sk-..." style="width:100%;padding:7px;border-radius:6px;background:var(--card);color:var(--fg);border:1px solid var(--border)" onchange="localStorage.setItem('rs_ai_key', this.value.trim())">
+        </div>
+        <div id="aiCliBox" style="${isCli?'':'display:none'}">
+          <label style="display:block;font-size:12px;font-weight:600;margin-bottom:4px">CLI Executable / Path (Auto-detected if empty)</label>
+          <input type="text" id="aiCliCommandInput" value="${esc(savedCliCmd)}" placeholder="Auto-detected or custom path" style="width:100%;padding:7px;border-radius:6px;background:var(--card);color:var(--fg);border:1px solid var(--border)" onchange="localStorage.setItem('rs_ai_cli_cmd', this.value.trim())">
+        </div>
+        <div id="aiCliArgsBox" style="${isCli?'':'display:none'}">
+          <label style="display:block;font-size:12px;font-weight:600;margin-bottom:4px">CLI Extra Arguments (Optional)</label>
+          <input type="text" id="aiCliArgsInput" value="${esc(savedCliArgs)}" placeholder="e.g. --profile fast" style="width:100%;padding:7px;border-radius:6px;background:var(--card);color:var(--fg);border:1px solid var(--border)" onchange="localStorage.setItem('rs_ai_cli_args', this.value.trim())">
         </div>
         <div id="aiModelBox">
           <label style="display:block;font-size:12px;font-weight:600;margin-bottom:4px">Model Override (Optional)</label>
           <input type="text" id="aiModelInput" value="${esc(savedModel)}" placeholder="Default for provider" style="width:100%;padding:7px;border-radius:6px;background:var(--card);color:var(--fg);border:1px solid var(--border)" onchange="localStorage.setItem('rs_ai_model', this.value.trim())">
         </div>
-        <div id="aiEndpointBox" style="${savedProvider==='heuristic'?'display:none':''}">
+        <div id="aiEndpointBox" style="${savedProvider==='heuristic'||isCli?'display:none':''}">
           <label style="display:block;font-size:12px;font-weight:600;margin-bottom:4px">Custom Endpoint (Optional)</label>
           <input type="text" id="aiEndpointInput" value="${esc(savedEndpoint)}" placeholder="Default provider API URL" style="width:100%;padding:7px;border-radius:6px;background:var(--card);color:var(--fg);border:1px solid var(--border)" onchange="localStorage.setItem('rs_ai_endpoint', this.value.trim())">
         </div>
+      </div>
+
+      <div id="aiCliBanner" style="${isCli?'':'display:none'};margin-top:12px;padding:10px 14px;border-radius:8px;background:rgba(44,131,148,0.15);border:1px solid #2c8394;font-size:12px;color:var(--fg)">
+        <b>⚡ Zero-API-Key Local Agent Mode:</b> Runs directly through your local CLI agent without requiring an external paid API key or token.
       </div>
 
       <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-top:16px;padding-top:14px;border-top:1px solid var(--border)">
@@ -3250,11 +3378,15 @@ function startAuditWithAI(){
   let key = $('#aiApiKeyInputPre') ? $('#aiApiKeyInputPre').value.trim() : '';
   let mod = $('#aiModelInputPre') ? $('#aiModelInputPre').value.trim() : '';
   let ep = $('#aiEndpointInputPre') ? $('#aiEndpointInputPre').value.trim() : '';
+  let cliCmd = $('#aiCliCommandInputPre') ? $('#aiCliCommandInputPre').value.trim() : '';
+  let cliArgs = $('#aiCliArgsInputPre') ? $('#aiCliArgsInputPre').value.trim() : '';
   try{
     if(prov) localStorage.setItem('rs_ai_provider', prov);
     if(key) localStorage.setItem('rs_ai_key', key);
     if(mod) localStorage.setItem('rs_ai_model', mod);
     if(ep) localStorage.setItem('rs_ai_endpoint', ep);
+    if(cliCmd) localStorage.setItem('rs_ai_cli_cmd', cliCmd);
+    if(cliArgs) localStorage.setItem('rs_ai_cli_args', cliArgs);
   }catch(e){}
   navigatePage('home');
   $('#scan').click();
@@ -3289,6 +3421,7 @@ async function handleReportImport(e){
 $('#profile').onchange=profileHint;
 initTabs();
 profileHint();
+loadDetectedCLIs();
 poll();
 </script>
 </body>
@@ -3371,6 +3504,9 @@ class Handler(BaseHTTPRequestHandler):
             combined = f"--- SYSTEM PROMPT ---\n{sys_prompt}\n\n--- USER PROMPT ---\n{user_prompt}\n"
             self._send_json({"prompt": combined, "sanitization": summary})
             return
+        if parsed.path == "/api/ai-clis":
+            self._send_json({"ok": True, "clis": detect_available_clis()})
+            return
         self._send_json({"error": "not found"}, 404)
 
     def do_POST(self) -> None:
@@ -3428,14 +3564,96 @@ class Handler(BaseHTTPRequestHandler):
                 model = str(body.get("model") or "")
                 endpoint = str(body.get("endpoint") or "")
                 redact = bool(body.get("redact", True))
+                cli_command = str(body.get("cli_command") or "")
+                cli_args = str(body.get("cli_args") or "")
+                fallback_to_heuristic = bool(body.get("fallback_to_heuristic", True))
                 cfg = AIProviderConfig(
                     provider=provider,
                     api_key=api_key,
                     model=model,
                     endpoint=endpoint,
+                    cli_command=cli_command,
+                    cli_args=cli_args,
+                    fallback_to_heuristic=fallback_to_heuristic,
                 )
                 result = query_ai_advisor(custom_report, config=cfg, redact=redact)
                 self._send_json(ai_review_to_json(result))
+                return
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, 500)
+                return
+
+        if parsed.path == EXECUTE_CLEANUP_ROUTE:
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                if length <= 0 or length > 10 * 1024 * 1024:
+                    self._send_text("Invalid request body size", 400)
+                    return
+                body = json.loads(self.rfile.read(length) or b"{}", parse_constant=_reject_json_constant)
+                if not isinstance(body, dict):
+                    self._send_text("Request body must be a JSON object", 400)
+                    return
+
+                paths = body.get("paths")
+                if not isinstance(paths, list):
+                    self._send_json({"ok": False, "error": "paths must be a list"}, 400)
+                    return
+
+                confirm = body.get("confirm")
+                if not isinstance(confirm, bool) or not confirm:
+                    self._send_json({"ok": False, "error": "Explicit user confirmation required"}, 400)
+                    return
+
+                from .runner import is_system_protected_path, safe_recycle_path
+
+                recycled: list[str] = []
+                rejected: list[dict[str, str]] = []
+                freed_bytes = 0
+
+                for p in paths:
+                    if not isinstance(p, str) or not p.strip():
+                        rejected.append({"path": str(p) if p is not None else "", "reason": "Invalid or empty path"})
+                        continue
+                    clean_path = os.path.abspath(p.strip())
+                    if not os.path.exists(clean_path):
+                        rejected.append({"path": p, "reason": "Path does not exist"})
+                        continue
+                    if is_system_protected_path(clean_path):
+                        rejected.append({"path": p, "reason": "Path is protected by system safety invariants"})
+                        continue
+
+                    # Calculate size before recycling (handle both file and directory recursively)
+                    size = 0
+                    try:
+                        if os.path.isfile(clean_path) or os.path.islink(clean_path):
+                            size = os.path.getsize(clean_path)
+                        elif os.path.isdir(clean_path):
+                            for root_dir, _, filenames in os.walk(clean_path):
+                                for fn in filenames:
+                                    try:
+                                        fp = os.path.join(root_dir, fn)
+                                        if not os.path.islink(fp):
+                                            size += os.path.getsize(fp)
+                                    except OSError:
+                                        pass
+                    except OSError:
+                        size = 0
+
+                    ok, msg = safe_recycle_path(clean_path)
+                    if ok:
+                        recycled.append(clean_path)
+                        freed_bytes += size
+                    else:
+                        rejected.append({"path": clean_path, "reason": msg})
+
+                self._send_json({
+                    "ok": True,
+                    "recycled_count": len(recycled),
+                    "rejected_count": len(rejected),
+                    "freed_bytes": freed_bytes,
+                    "recycled_paths": recycled,
+                    "rejected_items": rejected,
+                })
                 return
             except Exception as exc:
                 self._send_json({"ok": False, "error": str(exc)}, 500)
