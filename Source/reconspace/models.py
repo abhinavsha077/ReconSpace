@@ -32,6 +32,14 @@ class Finding:
     priority_score: float = 0.0
     age_days: float | None = None
     category_group: str = ""
+    tier: int = 2
+
+    def __post_init__(self) -> None:
+        if self.tier == 2:
+            if self.disposition == "probably_safe_cleanup":
+                self.tier = 1
+            elif self.disposition in {"intentional_tooling", "do_not_touch", "informational"}:
+                self.tier = 3
 
 
 @dataclass(slots=True)

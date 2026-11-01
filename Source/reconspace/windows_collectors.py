@@ -100,6 +100,43 @@ def _powershell_json(script: str, name: str, timeout: int = 45) -> CollectorResu
     return result
 
 
+def run_ai_cli_command(
+    command: list[str],
+    input_text: str | None = None,
+    timeout: float = 60.0,
+) -> tuple[int, str, str]:
+    """Execute a local AI CLI command (e.g. codex, antigravity, gemini) in a read-only manner.
+
+    Subprocess execution is strictly centralized here per architectural safety requirements.
+    shell=False is strictly enforced.
+    """
+    try:
+        proc = subprocess.run(
+            command,
+            input=input_text,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+            shell=False,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        return proc.returncode, proc.stdout, proc.stderr
+    except FileNotFoundError as exc:
+        return 127, "", f"Executable not found: {exc}"
+    except subprocess.TimeoutExpired as exc:
+        stdout = exc.stdout or ""
+        stderr = exc.stderr or ""
+        if isinstance(stdout, bytes):
+            stdout = stdout.decode("utf-8", errors="replace")
+        if isinstance(stderr, bytes):
+            stderr = stderr.decode("utf-8", errors="replace")
+        return -1, stdout, f"CLI command timed out after {timeout} seconds: {stderr}"
+    except (OSError, subprocess.SubprocessError) as exc:
+        return 1, "", f"CLI execution error: {type(exc).__name__}: {exc}"
+
+
 def _as_list(value: Any) -> list[Any]:
     if value is None:
         return []
@@ -786,6 +823,106 @@ def collect_browser_privacy_footprints() -> CollectorResult:
         return CollectorResult(name="browser_privacy_footprints", ok=True, data=results)
     except Exception as exc:
         return CollectorResult(name="browser_privacy_footprints", ok=False, error=str(exc))
+
+
+def collect_application_caches() -> CollectorResult:
+    """Detect and measure disposable application caches (browsers, dev tools, electron apps, shader caches)."""
+    if not IS_WINDOWS:
+        return CollectorResult(name="application_caches", ok=False, error="Windows-only collector", applicable=False)
+    try:
+        local_app_data = os.environ.get("LOCALAPPDATA", "")
+        app_data = os.environ.get("APPDATA", "")
+        user_prof = os.environ.get("USERPROFILE", "")
+
+        def _dir_metrics(path: str, max_files: int = 15000) -> tuple[int, int]:
+            if not os.path.isdir(path):
+                return 0, 0
+            total = 0
+            count = 0
+            try:
+                for r, _, files in os.walk(path):
+                    for f in files:
+                        count += 1
+                        try:
+                            total += os.path.getsize(os.path.join(r, f))
+                        except OSError:
+                            pass
+                        if count >= max_files:
+                            return total, count
+            except OSError:
+                pass
+            return total, count
+
+        targets = [
+            # Web Browsers
+            {"app": "Google Chrome", "category": "browser", "path": os.path.join(local_app_data, "Google", "Chrome", "User Data", "Default", "Cache"), "name": "Google Chrome HTTP Cache"},
+            {"app": "Google Chrome", "category": "browser", "path": os.path.join(local_app_data, "Google", "Chrome", "User Data", "Default", "Code Cache"), "name": "Google Chrome V8 Code Cache"},
+            {"app": "Google Chrome", "category": "browser", "path": os.path.join(local_app_data, "Google", "Chrome", "User Data", "Default", "GPUCache"), "name": "Google Chrome GPU Shader Cache"},
+            {"app": "Microsoft Edge", "category": "browser", "path": os.path.join(local_app_data, "Microsoft", "Edge", "User Data", "Default", "Cache"), "name": "Microsoft Edge HTTP Cache"},
+            {"app": "Microsoft Edge", "category": "browser", "path": os.path.join(local_app_data, "Microsoft", "Edge", "User Data", "Default", "Code Cache"), "name": "Microsoft Edge V8 Code Cache"},
+            {"app": "Microsoft Edge", "category": "browser", "path": os.path.join(local_app_data, "Microsoft", "Edge", "User Data", "Default", "GPUCache"), "name": "Microsoft Edge GPU Cache"},
+            {"app": "Brave Browser", "category": "browser", "path": os.path.join(local_app_data, "BraveSoftware", "Brave-Browser", "User Data", "Default", "Cache"), "name": "Brave Browser HTTP Cache"},
+            {"app": "Brave Browser", "category": "browser", "path": os.path.join(local_app_data, "BraveSoftware", "Brave-Browser", "User Data", "Default", "Code Cache"), "name": "Brave Browser Code Cache"},
+
+            # Social & Media Electron Apps
+            {"app": "Discord", "category": "electron", "path": os.path.join(app_data, "discord", "Cache"), "name": "Discord Cache"},
+            {"app": "Discord", "category": "electron", "path": os.path.join(app_data, "discord", "Code Cache"), "name": "Discord Code Cache"},
+            {"app": "Discord", "category": "electron", "path": os.path.join(app_data, "discord", "GPUCache"), "name": "Discord GPU Cache"},
+            {"app": "Spotify", "category": "media", "path": os.path.join(local_app_data, "Spotify", "Data"), "name": "Spotify Media Stream Cache"},
+            {"app": "Spotify", "category": "media", "path": os.path.join(local_app_data, "Spotify", "Storage"), "name": "Spotify Storage Cache"},
+            {"app": "Slack", "category": "electron", "path": os.path.join(app_data, "Slack", "Cache"), "name": "Slack HTTP Cache"},
+            {"app": "Slack", "category": "electron", "path": os.path.join(app_data, "Slack", "Service Worker", "CacheStorage"), "name": "Slack Service Worker Cache"},
+
+            # Developer Tooling Caches
+            {"app": "npm", "category": "developer", "path": os.path.join(app_data, "npm-cache"), "name": "npm Global Package Cache"},
+            {"app": "npm", "category": "developer", "path": os.path.join(local_app_data, "npm-cache"), "name": "npm Local Cache"},
+            {"app": "pip", "category": "developer", "path": os.path.join(local_app_data, "pip", "cache"), "name": "Python pip Cache"},
+            {"app": "Visual Studio Code", "category": "developer", "path": os.path.join(app_data, "Code", "Cache"), "name": "VS Code HTTP Cache"},
+            {"app": "Visual Studio Code", "category": "developer", "path": os.path.join(app_data, "Code", "CachedData"), "name": "VS Code Cached V8 Data"},
+            {"app": "Visual Studio Code", "category": "developer", "path": os.path.join(app_data, "Code", "CachedExtensionVSIXs"), "name": "VS Code Extension VSIX Cache"},
+            {"app": "Gradle", "category": "developer", "path": os.path.join(user_prof, ".gradle", "caches"), "name": "Gradle Artifact & Build Cache"},
+            {"app": "Rust Cargo", "category": "developer", "path": os.path.join(user_prof, ".cargo", "registry", "cache"), "name": "Cargo Crates Cache"},
+
+            # Graphics & Game Shader Caches
+            {"app": "DirectX", "category": "shader", "path": os.path.join(local_app_data, "D3DSCache"), "name": "DirectX Compiled Shader Cache"},
+            {"app": "NVIDIA", "category": "shader", "path": os.path.join(local_app_data, "NVIDIA", "DXCache"), "name": "NVIDIA DirectX Shader Cache"},
+            {"app": "NVIDIA", "category": "shader", "path": os.path.join(local_app_data, "NVIDIA", "GLCache"), "name": "NVIDIA OpenGL Shader Cache"},
+            {"app": "AMD", "category": "shader", "path": os.path.join(local_app_data, "AMD", "DxCache"), "name": "AMD DirectX Shader Cache"},
+        ]
+
+        # Check Firefox profile caches
+        ff_profiles = os.path.join(local_app_data, "Mozilla", "Firefox", "Profiles")
+        if os.path.isdir(ff_profiles):
+            for entry in os.scandir(ff_profiles):
+                if entry.is_dir():
+                    c2 = os.path.join(entry.path, "cache2")
+                    if os.path.isdir(c2):
+                        targets.append({
+                            "app": "Mozilla Firefox",
+                            "category": "browser",
+                            "path": c2,
+                            "name": f"Firefox HTTP Cache ({entry.name})",
+                        })
+
+        results = []
+        for t in targets:
+            p = t["path"]
+            if os.path.isdir(p):
+                size_bytes, file_count = _dir_metrics(p)
+                if size_bytes > 0 or file_count > 0:
+                    results.append({
+                        "app": t["app"],
+                        "category": t["category"],
+                        "name": t["name"],
+                        "path": p,
+                        "size_bytes": size_bytes,
+                        "file_count": file_count,
+                    })
+
+        return CollectorResult(name="application_caches", ok=True, data=results)
+    except Exception as exc:
+        return CollectorResult(name="application_caches", ok=False, error=str(exc))
+
 
 
 def collect_orphaned_app_data(installed_apps: list[ApplicationRecord] | None = None, directory_sizes: dict[str, int] | None = None) -> CollectorResult:
@@ -1864,6 +2001,535 @@ def collect_recycle_bin_metrics(root: str = "C:\\") -> CollectorResult:
     return CollectorResult(name="recycle_bin_metrics", ok=False, error="Failed to query Recycle Bin metrics")
 
 
+def collect_drive_media_types(root: str = "C:\\") -> CollectorResult:
+    """Inspect physical disk media types (SSD vs 5400 RPM HDD) and compute I/O seek penalty factors."""
+    if not IS_WINDOWS:
+        return CollectorResult(name="drive_media_types", ok=False, error="Windows-only collector", applicable=False)
+
+    script = (
+        "$disks = @(Get-PhysicalDisk -ErrorAction SilentlyContinue | Select-Object DeviceId,FriendlyName,MediaType,BusType,SpindleSpeed,Size);"
+        "$parts = @(Get-Partition -ErrorAction SilentlyContinue | Where-Object {$_.DriveLetter} | Select-Object DiskNumber,DriveLetter,Size);"
+        "[PSCustomObject]@{Disks=$disks;Partitions=$parts} | ConvertTo-Json -Depth 4 -Compress"
+    )
+    res = _powershell_json(script, "drive_media_types", timeout=45)
+    if not res.ok or not isinstance(res.data, dict):
+        return CollectorResult(name="drive_media_types", ok=False, error=str(res.error or "Failed to query physical disks"))
+
+    disks_raw = res.data.get("Disks") or []
+    if isinstance(disks_raw, dict):
+        disks_raw = [disks_raw]
+    parts_raw = res.data.get("Partitions") or []
+    if isinstance(parts_raw, dict):
+        parts_raw = [parts_raw]
+
+    disk_by_num: dict[int, dict[str, Any]] = {}
+    for d in disks_raw:
+        if isinstance(d, dict):
+            try:
+                dnum = int(d.get("DeviceId") or 0)
+                disk_by_num[dnum] = d
+            except (ValueError, TypeError):
+                pass
+
+    root_drive = (_drive_for_root(root) or "C:").upper().rstrip(":\\")
+    volume_media: dict[str, Any] = {}
+    root_is_mechanical = False
+    root_seek_penalty = 1.0
+    root_spindle_speed = 0
+    root_media_type = "Unknown"
+
+    for p in parts_raw:
+        if not isinstance(p, dict):
+            continue
+        dl = str(p.get("DriveLetter") or "").upper()
+        if not dl:
+            continue
+        dnum = p.get("DiskNumber")
+        dinfo = disk_by_num.get(int(dnum)) if isinstance(dnum, (int, str)) and str(dnum).isdigit() else None
+        mtype = str(dinfo.get("MediaType") or "Unspecified") if dinfo else "Unspecified"
+        btype = str(dinfo.get("BusType") or "Unknown") if dinfo else "Unknown"
+        speed = int(dinfo.get("SpindleSpeed") or 0) if dinfo else 0
+
+        is_mech = mtype.upper() == "HDD" or (speed > 0) or (mtype.upper() not in {"SSD", "SCM"} and btype.upper() == "SATA")
+        penalty = 5.0 if speed in {5400, 5900} else (3.5 if speed >= 7200 else (4.0 if is_mech else 1.0))
+
+        info = {
+            "drive": f"{dl}:",
+            "media_type": mtype,
+            "bus_type": btype,
+            "spindle_speed": speed,
+            "is_mechanical": is_mech,
+            "seek_penalty_factor": penalty,
+            "friendly_name": str(dinfo.get("FriendlyName") or "") if dinfo else "",
+        }
+        volume_media[f"{dl}:"] = info
+        if dl == root_drive:
+            root_is_mechanical = is_mech
+            root_seek_penalty = penalty
+            root_spindle_speed = speed
+            root_media_type = mtype
+
+    return CollectorResult(
+        name="drive_media_types",
+        ok=True,
+        data={
+            "root_drive": f"{root_drive}:",
+            "root_media_type": root_media_type,
+            "root_is_mechanical": root_is_mechanical,
+            "root_seek_penalty_factor": root_seek_penalty,
+            "root_spindle_speed": root_spindle_speed,
+            "volumes": volume_media,
+        },
+    )
+
+
+def collect_wsl_docker_vhdx(root: str = "C:\\") -> CollectorResult:
+    """Enumerate WSL2 and Docker VHDX virtual disk files, reporting dynamic expansion and compaction guidance."""
+    vhdx_candidates: list[str] = []
+
+    # Standard Docker Desktop locations
+    localapp = os.environ.get("LOCALAPPDATA", "")
+    if localapp:
+        std_docker_disk = os.path.join(localapp, "Docker", "wsl", "disk", "docker_data.vhdx")
+        if os.path.isfile(std_docker_disk):
+            vhdx_candidates.append(std_docker_disk)
+        std_docker_data = os.path.join(localapp, "Docker", "wsl", "data", "ext4.vhdx")
+        if os.path.isfile(std_docker_data):
+            vhdx_candidates.append(std_docker_data)
+
+        # Standard WSL distro paths in Packages
+        packages_dir = os.path.join(localapp, "Packages")
+        if os.path.isdir(packages_dir):
+            try:
+                for entry in os.scandir(packages_dir):
+                    if entry.is_dir():
+                        vpath = os.path.join(entry.path, "LocalState", "ext4.vhdx")
+                        if os.path.isfile(vpath):
+                            vhdx_candidates.append(vpath)
+            except OSError:
+                pass
+
+    # Check root for any vhdx files (top 3 directory levels)
+    if os.path.isdir(root):
+        try:
+            for r, dirs, fns in os.walk(root):
+                try:
+                    rel_parts = Path(r).relative_to(Path(root)).parts
+                    if len(rel_parts) > 3:
+                        dirs.clear()
+                        continue
+                except (ValueError, RuntimeError):
+                    dirs.clear()
+                    continue
+                for fn in fns:
+                    if fn.lower().endswith(".vhdx"):
+                        p = os.path.join(r, fn)
+                        if p not in vhdx_candidates:
+                            vhdx_candidates.append(p)
+        except (OSError, ValueError):
+            pass
+
+    records: list[dict[str, Any]] = []
+    total_bytes = 0
+
+    for vp in vhdx_candidates:
+        try:
+            sz = os.path.getsize(vp)
+        except OSError:
+            sz = 0
+        total_bytes += sz
+        is_docker = "docker" in vp.casefold()
+        name = "Docker Desktop Data" if is_docker else Path(vp).parent.parent.name
+        if "aster" in vp.casefold():
+            name = "AsterBench WSL2 Distro"
+        elif "kali" in vp.casefold():
+            name = "Kali WSL2 Distro"
+
+        records.append({
+            "path": vp,
+            "name": name,
+            "is_docker": is_docker,
+            "file_size_bytes": sz,
+            "formatted_size": f"{sz / (1024**3):.2f} GB" if sz >= 1024**3 else f"{sz / (1024**2):.1f} MB",
+            "compaction_recipe": f"wsl --shutdown; Optimize-VHD -Path '{vp}' -Mode Full",
+            "relocation_guidance": "If system drive is low on space, export and import to a secondary volume: wsl --export <distro> <path.tar>; wsl --import <distro> <new_dir> <path.tar>",
+        })
+
+    return CollectorResult(
+        name="wsl_docker_vhdx",
+        ok=True,
+        data={
+            "total_vhdx_count": len(records),
+            "total_vhdx_bytes": total_bytes,
+            "items": records,
+        },
+    )
+
+
+def collect_legacy_package_stores(root: str = "C:\\") -> CollectorResult:
+    """Detect multi-version package manager store directories (e.g., .pnpm-store v3, v10 vs active v11)."""
+    stores: list[dict[str, Any]] = []
+
+    search_dirs = [root]
+    home = os.path.expanduser("~")
+    if home and home not in search_dirs:
+        search_dirs.append(home)
+
+    for base in search_dirs:
+        pnpm_store = os.path.join(base, ".pnpm-store")
+        if os.path.isdir(pnpm_store):
+            versions: list[dict[str, Any]] = []
+            try:
+                for entry in os.scandir(pnpm_store):
+                    if entry.is_dir() and re.match(r"^v\d+$", entry.name, re.I):
+                        v_num = int(entry.name[1:])
+                        f_count = 0
+                        sz = 0
+                        for r, _, fns in os.walk(entry.path):
+                            f_count += len(fns)
+                            for fn in fns:
+                                try:
+                                    sz += os.path.getsize(os.path.join(r, fn))
+                                except OSError:
+                                    pass
+                        versions.append({
+                            "version_name": entry.name,
+                            "version_num": v_num,
+                            "path": entry.path,
+                            "file_count": f_count,
+                            "size_bytes": sz,
+                        })
+            except OSError:
+                pass
+
+            if versions:
+                versions.sort(key=lambda x: x["version_num"])
+                active_ver = versions[-1]
+                for v in versions:
+                    is_active = (v == active_ver)
+                    stores.append({
+                        "manager": "pnpm",
+                        "store_path": pnpm_store,
+                        "version_folder": v["version_name"],
+                        "path": v["path"],
+                        "file_count": v["file_count"],
+                        "size_bytes": v["size_bytes"],
+                        "is_active": is_active,
+                        "status": "Active store" if is_active else "Obsolete store version",
+                        "safe_to_clean": not is_active,
+                    })
+
+        gradle_caches = os.path.join(base, ".gradle", "caches")
+        if os.path.isdir(gradle_caches):
+            g_versions: list[str] = []
+            try:
+                for entry in os.scandir(gradle_caches):
+                    if entry.is_dir() and re.match(r"^\d+\.\d+", entry.name):
+                        g_versions.append(entry.name)
+            except OSError:
+                pass
+            if len(g_versions) > 1:
+                g_versions.sort(key=lambda v: [int(x) for x in re.findall(r"\d+", v)])
+                for gv in g_versions[:-1]:
+                    gpath = os.path.join(gradle_caches, gv)
+                    gsz = 0
+                    gcount = 0
+                    for r, _, fns in os.walk(gpath):
+                        gcount += len(fns)
+                        for fn in fns:
+                            try:
+                                gsz += os.path.getsize(os.path.join(r, fn))
+                            except OSError:
+                                pass
+                    stores.append({
+                        "manager": "gradle",
+                        "store_path": gradle_caches,
+                        "version_folder": gv,
+                        "path": gpath,
+                        "file_count": gcount,
+                        "size_bytes": gsz,
+                        "is_active": False,
+                        "status": f"Superseded Gradle cache (newer {g_versions[-1]} present)",
+                        "safe_to_clean": True,
+                    })
+
+    return CollectorResult(
+        name="legacy_package_stores",
+        ok=True,
+        data={
+            "stores": stores,
+            "obsolete_bytes_total": sum(s["size_bytes"] for s in stores if s.get("safe_to_clean")),
+            "obsolete_files_total": sum(s["file_count"] for s in stores if s.get("safe_to_clean")),
+        },
+    )
+
+
+def collect_cloud_sync_residue(root: str = "C:\\") -> CollectorResult:
+    """Identify abandoned or interrupted cloud sync upload chunks (.tmp.driveupload, .dropbox.cache)."""
+    items: list[dict[str, Any]] = []
+
+    if os.path.isdir(root):
+        try:
+            for r, dirs, _ in os.walk(root):
+                try:
+                    rel_parts = Path(r).relative_to(Path(root)).parts
+                    if len(rel_parts) > 3:
+                        dirs.clear()
+                        continue
+                except (ValueError, RuntimeError):
+                    dirs.clear()
+                    continue
+                for d in list(dirs):
+                    d_lower = d.casefold()
+                    if d_lower in {".tmp.driveupload", ".dropbox.cache", ".onedrive.sync"} or d_lower.endswith(".driveupload"):
+                        target_dir = os.path.join(r, d)
+                        total_sz = 0
+                        f_count = 0
+                        for sr, _, fns in os.walk(target_dir):
+                            f_count += len(fns)
+                            for fn in fns:
+                                try:
+                                    total_sz += os.path.getsize(os.path.join(sr, fn))
+                                except OSError:
+                                    pass
+                        provider = "Google Drive" if "drive" in d_lower else ("Dropbox" if "dropbox" in d_lower else "OneDrive")
+                        items.append({
+                            "path": target_dir,
+                            "folder_name": d,
+                            "provider": provider,
+                            "size_bytes": total_sz,
+                            "file_count": f_count,
+                            "why_it_exists": f"Abandoned {provider} upload chunk cache from interrupted file sync",
+                            "recommendation": f"Safe to purge if {provider} is not actively syncing files",
+                            "tier": 1,
+                        })
+                        dirs[:] = [sub for sub in dirs if sub != d]
+        except (OSError, ValueError):
+            pass
+
+    return CollectorResult(
+        name="cloud_sync_residue",
+        ok=True,
+        data={
+            "items": items,
+            "total_bytes": sum(x["size_bytes"] for x in items),
+            "total_files": sum(x["file_count"] for x in items),
+        },
+    )
+
+
+def collect_app_installer_correlations(
+    installed_apps: list[ApplicationRecord] | None = None,
+    root: str = "C:\\",
+) -> CollectorResult:
+    """Cross-reference standalone .exe/.msi installers with already installed applications to identify redundancies."""
+    if not installed_apps or not os.path.isdir(root):
+        return CollectorResult(name="app_installer_correlations", ok=True, data={"matches": [], "reclaimable_bytes": 0})
+
+    installed_names: set[str] = set()
+    for app in installed_apps:
+        name = str(app.name or "").strip().casefold()
+        if len(name) >= 3:
+            clean_name = re.sub(r"\b\d+(\.\d+)*\b", "", name).strip()
+            installed_names.add(clean_name)
+            tokens = [t for t in re.split(r"[\s\-_]+", clean_name) if len(t) >= 4 and not t.isdigit()]
+            installed_names.update(tokens)
+
+    matches: list[dict[str, Any]] = []
+    installer_patterns = [r"setup", r"installer", r"install", r"x64", r"x86", r"amd64"]
+
+    try:
+        for r, dirs, fns in os.walk(root):
+            try:
+                rel_parts = Path(r).relative_to(Path(root)).parts
+                if len(rel_parts) > 4:
+                    dirs.clear()
+                    continue
+            except (ValueError, RuntimeError):
+                dirs.clear()
+                continue
+            for fn in fns:
+                ext = os.path.splitext(fn)[1].casefold()
+                if ext in {".exe", ".msi"}:
+                    fn_lower = fn.casefold()
+                    if any(re.search(pat, fn_lower) for pat in installer_patterns):
+                        stem = os.path.splitext(fn)[0].casefold()
+                        matched_app = None
+                        for app in installed_apps:
+                            app_name = str(app.name or "")
+                            app_tokens = [t.casefold() for t in re.split(r"[\s\-_()]+", app_name) if len(t) >= 4 and not t.isdigit() and t.casefold() not in {"preview", "release", "edition", "package", "update", "microsoft"}]
+                            if any(tok in stem for tok in app_tokens):
+                                matched_app = app.name
+                                break
+
+                        if matched_app:
+                            fpath = os.path.join(r, fn)
+                            try:
+                                sz = os.path.getsize(fpath)
+                            except OSError:
+                                sz = 0
+                            if sz >= 10 * 1024 * 1024:
+                                matches.append({
+                                    "installer_path": fpath,
+                                    "file_name": fn,
+                                    "size_bytes": sz,
+                                    "matched_app": matched_app,
+                                    "rationale": f"Software '{matched_app}' is already installed; standalone installer kit is likely redundant.",
+                                    "tier": 1,
+                                })
+    except (OSError, ValueError):
+        pass
+
+    return CollectorResult(
+        name="app_installer_correlations",
+        ok=True,
+        data={
+            "matches": matches[:30],
+            "reclaimable_bytes": sum(m["size_bytes"] for m in matches),
+        },
+    )
+
+
+def collect_archive_directory_correlations(root: str = "C:\\") -> CollectorResult:
+    """Identify duplicate compressed archives (.zip, .7z) sitting alongside already-unpacked folders."""
+    correlations: list[dict[str, Any]] = []
+    archive_exts = {".zip", ".7z", ".tar.gz", ".rar", ".tgz"}
+
+    if os.path.isdir(root):
+        try:
+            for r, dirs, fns in os.walk(root):
+                try:
+                    rel_parts = Path(r).relative_to(Path(root)).parts
+                    if len(rel_parts) > 3:
+                        dirs.clear()
+                        continue
+                except (ValueError, RuntimeError):
+                    dirs.clear()
+                    continue
+                dir_stems = {d.casefold(): d for d in dirs}
+                for fn in fns:
+                    fn_lower = fn.casefold()
+                    for ext in archive_exts:
+                        if fn_lower.endswith(ext):
+                            stem = fn_lower[:-len(ext)].strip()
+                            clean_stem = re.sub(r"[\-_](installer|build|setup|master|main|v?\d+(\.\d+)*)$", "", stem).strip()
+                            match_dir = None
+                            for dstem, dname in dir_stems.items():
+                                if clean_stem and (clean_stem == dstem or clean_stem in dstem or dstem in clean_stem):
+                                    match_dir = dname
+                                    break
+                            if match_dir:
+                                apath = os.path.join(r, fn)
+                                dpath = os.path.join(r, match_dir)
+                                try:
+                                    asz = os.path.getsize(apath)
+                                except OSError:
+                                    asz = 0
+                                if asz >= 5 * 1024 * 1024:
+                                    correlations.append({
+                                        "archive_path": apath,
+                                        "archive_file": fn,
+                                        "archive_size_bytes": asz,
+                                        "extracted_folder_path": dpath,
+                                        "matched_folder": match_dir,
+                                        "rationale": f"Archive '{fn}' exists alongside unpacked directory '{match_dir}'. If unpacked files are verified, source archive may be redundant.",
+                                        "tier": 2,
+                                    })
+        except (OSError, ValueError):
+            pass
+
+    return CollectorResult(
+        name="archive_directory_correlations",
+        ok=True,
+        data={
+            "correlations": correlations[:25],
+            "total_bytes": sum(c["archive_size_bytes"] for c in correlations),
+        },
+    )
+
+
+def collect_ephemeral_dev_builds(root: str = "C:\\") -> CollectorResult:
+    """Identify ephemeral development project build output trees (Flutter build/, Rust target/)."""
+    builds: list[dict[str, Any]] = []
+
+    if os.path.isdir(root):
+        try:
+            for r, dirs, _ in os.walk(root):
+                try:
+                    rel_parts = Path(r).relative_to(Path(root)).parts
+                    if len(rel_parts) > 5:
+                        dirs.clear()
+                        continue
+                except (ValueError, RuntimeError):
+                    dirs.clear()
+                    continue
+                try:
+                    entries = os.listdir(r)
+                except OSError:
+                    continue
+                entries_lower = {f.casefold() for f in entries}
+
+                # Flutter project
+                if "pubspec.yaml" in entries_lower and "build" in dirs:
+                    bpath = os.path.join(r, "build")
+                    bsz = 0
+                    bcount = 0
+                    for br, _, bfns in os.walk(bpath):
+                        bcount += len(bfns)
+                        for bfn in bfns:
+                            try:
+                                bsz += os.path.getsize(os.path.join(br, bfn))
+                            except OSError:
+                                pass
+                    if bsz >= 10 * 1024 * 1024:
+                        builds.append({
+                            "project_path": r,
+                            "project_name": Path(r).name,
+                            "framework": "Flutter",
+                            "build_path": bpath,
+                            "size_bytes": bsz,
+                            "file_count": bcount,
+                            "clean_command": "flutter clean",
+                            "tier": 1,
+                        })
+                        dirs[:] = [sub for sub in dirs if sub.casefold() != "build"]
+                # Rust project
+                elif "cargo.toml" in entries_lower and "target" in dirs:
+                    bpath = os.path.join(r, "target")
+                    bsz = 0
+                    bcount = 0
+                    for br, _, bfns in os.walk(bpath):
+                        bcount += len(bfns)
+                        for bfn in bfns:
+                            try:
+                                bsz += os.path.getsize(os.path.join(br, bfn))
+                            except OSError:
+                                pass
+                    if bsz >= 50 * 1024 * 1024:
+                        builds.append({
+                            "project_path": r,
+                            "project_name": Path(r).name,
+                            "framework": "Rust / Cargo",
+                            "build_path": bpath,
+                            "size_bytes": bsz,
+                            "file_count": bcount,
+                            "clean_command": "cargo clean",
+                            "tier": 2,
+                        })
+                        dirs[:] = [sub for sub in dirs if sub.casefold() != "target"]
+        except (OSError, ValueError):
+            pass
+
+    return CollectorResult(
+        name="ephemeral_dev_builds",
+        ok=True,
+        data={
+            "builds": builds,
+            "total_bytes": sum(b["size_bytes"] for b in builds),
+        },
+    )
+
+
 def collect_optional_system_inventory(
     root: str = "C:\\",
     profile: str = "deep",
@@ -1962,6 +2628,7 @@ def collect_optional_system_inventory(
         ("system_memory_status", lambda: collect_system_memory_status()),
         ("privacy_consent_store", lambda: collect_privacy_consent_store()),
         ("browser_privacy_footprints", lambda: collect_browser_privacy_footprints()),
+        ("application_caches", lambda: collect_application_caches()),
         ("orphaned_app_data", lambda: collect_orphaned_app_data(installed_apps=installed_apps, directory_sizes=directory_sizes)),
         ("winget_upgrade_summary", lambda: _named(["winget.exe", "upgrade", "--include-unknown"], "winget_upgrade_summary", 45)),
         ("wsl_registry", lambda: _collect_wsl_registry()),
@@ -1997,6 +2664,13 @@ def collect_optional_system_inventory(
         ("network_adapters_telemetry", lambda: collect_network_adapters_telemetry()),
         ("crash_dumps_inventory", lambda: collect_crash_dumps_inventory()),
         ("recycle_bin_metrics", lambda: collect_recycle_bin_metrics(root=root)),
+        ("drive_media_types", lambda: collect_drive_media_types(root=root)),
+        ("wsl_docker_vhdx", lambda: collect_wsl_docker_vhdx(root=root)),
+        ("legacy_package_stores", lambda: collect_legacy_package_stores(root=root)),
+        ("cloud_sync_residue", lambda: collect_cloud_sync_residue(root=root)),
+        ("app_installer_correlations", lambda: collect_app_installer_correlations(installed_apps=installed_apps, root=root)),
+        ("archive_directory_correlations", lambda: collect_archive_directory_correlations(root=root)),
+        ("ephemeral_dev_builds", lambda: collect_ephemeral_dev_builds(root=root)),
     )
 
     has_drive_collectors = bool(drive and re.match(r"^[A-Za-z]:$", drive))

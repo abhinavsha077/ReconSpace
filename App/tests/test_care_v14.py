@@ -128,7 +128,7 @@ global.fetch=async (url,opts)=>{
 global.token='secret-token';
 global.location={search:'?token=secret-token'};
 """
-        cases = """
+        cases = r"""
 (async ()=>{
   const t=CareFlow.testing;
   t.syncReport();

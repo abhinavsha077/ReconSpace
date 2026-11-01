@@ -9,6 +9,7 @@ from .ai_advisor import (
     AIProviderConfig,
     ai_review_to_json,
     build_advisor_prompt,
+    detect_available_clis,
     query_ai_advisor,
     render_ai_review_markdown,
 )
@@ -173,11 +174,24 @@ def _main() -> None:
     exec_plan_p.add_argument("--output", help="Optional path to write JSON execution audit log")
 
     ai_p = sub.add_parser("ai-review", help="Generate AI audit recommendations and review from an exported report")
-    ai_p.add_argument("report", help="Path to exported ReconSpace JSON report")
-    ai_p.add_argument("--provider", choices=("openai", "anthropic", "gemini", "ollama", "heuristic", "mock"), default="heuristic", help="AI provider (default: heuristic)")
+    ai_p.add_argument("report", nargs="?", default="", help="Path to exported ReconSpace JSON report (optional if using --detect-clis)")
+    ai_p.add_argument(
+        "--provider",
+        choices=(
+            "openai", "anthropic", "gemini", "ollama", "heuristic", "mock",
+            "codex", "codex-cli", "antigravity", "ags", "antigravity-cli", "ags-cli",
+            "gemini-cli", "claude-cli", "custom-cli"
+        ),
+        default="heuristic",
+        help="AI provider (default: heuristic). Use 'codex', 'antigravity' or 'ags' for local zero-API-key CLI agents.",
+    )
     ai_p.add_argument("--api-key", default="", help="API key for selected cloud provider (or set via OPENAI_API_KEY, ANTHROPIC_API_KEY, etc.)")
     ai_p.add_argument("--model", default="", help="Model identifier override")
     ai_p.add_argument("--endpoint", default="", help="Custom HTTP endpoint override (e.g. for Ollama or LocalAI)")
+    ai_p.add_argument("--cli-path", default="", help="Executable path or command for CLI AI provider (e.g. codex, antigravity, ags)")
+    ai_p.add_argument("--cli-args", default="", help="Additional command line arguments passed to CLI AI provider")
+    ai_p.add_argument("--detect-clis", action="store_true", help="List detected local AI CLI agents and tools on this machine")
+    ai_p.add_argument("--no-fallback", action="store_true", help="Do not fall back to offline heuristic review if CLI or API fails")
     ai_p.add_argument("--no-redact", action="store_true", help="Opt out of automatic PII redaction (redaction is ON by default)")
     ai_p.add_argument("--prompt-only", action="store_true", help="Print sanitized prompt without making external API calls")
     ai_p.add_argument("--json", action="store_true", help="Output structured recommendations as JSON")
@@ -295,6 +309,23 @@ def _main() -> None:
         return
 
     if args.command == "ai-review":
+        if args.detect_clis:
+            clis = detect_available_clis()
+            if args.json:
+                print(json.dumps(clis, indent=2))
+            else:
+                print("ReconSpace AI Advisor — Detected Local AI CLI Agents & Tools:")
+                for item in clis:
+                    status = "[✓] Available" if item["available"] else "[ ] Not Found"
+                    loc = f" -> {item['path']}" if item["path"] else ""
+                    print(f"  {status:14} {item['name']:25}{loc}")
+                    print(f"                 {item['description']}")
+            return
+
+        if not args.report:
+            print("Error: 'report' path argument is required unless using --detect-clis", file=sys.stderr)
+            raise SystemExit(2)
+
         rep = load_report(args.report)
         if args.prompt_only:
             system_prompt, user_prompt, summary = build_advisor_prompt(rep, redact=not args.no_redact)
@@ -310,6 +341,9 @@ def _main() -> None:
             api_key=args.api_key,
             model=args.model,
             endpoint=args.endpoint,
+            cli_command=args.cli_path,
+            cli_args=args.cli_args,
+            fallback_to_heuristic=not args.no_fallback,
         )
         res = query_ai_advisor(rep, config=cfg, redact=not args.no_redact)
         if args.json:

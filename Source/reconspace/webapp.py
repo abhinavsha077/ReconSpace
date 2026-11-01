@@ -701,6 +701,12 @@ function getPreScanHub(name){
       </div>
       <div class="hub-card-grid">
         <div class="hub-card">
+          <div class="hub-card-head"><div class="hub-card-title"><svg viewBox="0 0 24 24" width="20" height="20" style="margin-right:6px"><use href="#cmm-ico-clean"/></svg> Disposable App Caches (${appCaches.length})</div></div>
+          <div class="hub-card-desc">HTTP, GPU, and package caches across Chrome, Edge, Discord, Spotify, VS Code, and shader caches.</div>
+          <div class="hub-card-value">${bytes(appCacheBytes)}</div>
+          <button type="button" class="secondary" style="margin-top:12px;font-size:11px" onclick="CareFlow.review('app_caches')">Review &amp; Clear App Caches →</button>
+        </div>
+        <div class="hub-card">
           <div class="hub-card-head"><div class="hub-card-title"><svg viewBox="0 0 24 24" width="20" height="20" style="margin-right:6px"><use href="#cmm-ico-clean"/></svg> System Cache &amp; Temp</div></div>
           <div class="hub-card-desc">Audit Windows temp, Delivery Optimization, crash dumps, and SoftwareDistribution downloads.</div>
         </div>
@@ -2343,6 +2349,8 @@ function performanceHub(){
 
 function applicationsHub(){
   let apps = REPORT.applications || [];
+  let appCaches = (REPORT.findings || []).filter(f => f.category === 'Application caches');
+  let appCacheBytes = appCaches.reduce((a, x) => a + (x.estimated_reclaimable_bytes || 0), 0);
   let orphColl = getCollector('orphaned_app_data');
   let orphList = (orphColl && orphColl.ok && Array.isArray(orphColl.data)) ? orphColl.data : [];
   let orphBytes = orphList.reduce((a, x) => a + (x.size_bytes || 0), 0);
@@ -2365,6 +2373,10 @@ function applicationsHub(){
         <div>
           <span class="hub-metric-val">${apps.length}</span>
           <span class="hub-metric-lbl">Installed Apps</span>
+        </div>
+        <div>
+          <span class="hub-metric-val safe">${bytes(appCacheBytes)}</span>
+          <span class="hub-metric-lbl">App Caches</span>
         </div>
         <div>
           <span class="hub-metric-val safe">${orphList.length}</span>
@@ -3015,7 +3027,7 @@ function render(){
   else if(v==='files')h=simpleTable(REPORT.top_files||[],[['Logical',x=>bytes(x.size_bytes)],['Allocated',x=>x.allocated_bytes==null?'Unknown':bytes(x.allocated_bytes)],['Type',x=>esc(x.extension||'(none)')],['Modified',x=>x.modified_ts?new Date(x.modified_ts*1000).toLocaleString():''],['Links',x=>String(x.link_count||1)],['Path',x=>esc(x.path),'pathcell']]);
   else if(v==='duplicates')h=duplicates();
   else if(v==='tooling')h=tooling();
-  else if(v==='apps')h=simpleTable(REPORT.applications||[],[['Size',x=>bytes(x.estimated_size_bytes)],['Application',x=>`<b>${esc(x.name)}</b><div class="small">${esc(x.publisher)} · ${esc(x.version)}</div>`],['Class',x=>esc(x.classification)],['Install location',x=>esc(x.install_location),'pathcell']]);
+  else if(v==='apps')h=simpleTable(REPORT.applications||[],[['Size',x=>bytes(x.estimated_size_bytes)],['Application',x=>`<b>${esc(x.name)}</b><div class="small">${esc(x.publisher)} · ${esc(x.version)}</div>`],['Class',x=>esc(x.classification)],['Cache & Clean',x=>{const c=(REPORT.findings||[]).find(f=>f.category==='Application caches'&&(f.related_to||[]).some(r=>r.toLowerCase()===x.name.toLowerCase()));return c?`<button type="button" class="secondary" style="font-size:10px;padding:3px 8px" onclick="CareFlow.cleanAppCache('${esc(x.name)}','${esc(c.path)}')">🧹 Clear (${bytes(c.estimated_reclaimable_bytes)})</button>`:'<span class="small" style="color:var(--text-dim)">-</span>';}],['Install location',x=>esc(x.install_location),'pathcell']]);
   else if(v==='ownership')h=ownership();
   else if(v==='processes')h=processes();
   else if(v==='trust')h=trust();

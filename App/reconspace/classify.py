@@ -117,7 +117,7 @@ def resolve_category_group(category: str) -> str:
         return "virtualization"
     if any(k in cat for k in ("pip", "npm", "yarn", "pnpm", "cargo", "gradle", "nuget", "maven", "node_modules", "rust_target", "python_venv", "developer", "build", "ide", "package manager")):
         return "dev_build"
-    if any(k in cat for k in ("browser", "electron", "spotify", "discord", "slack", "teams", "shader", "d3d", "glcache", "dxcache")):
+    if any(k in cat for k in ("application cache", "app cache", "browser", "electron", "spotify", "discord", "slack", "teams", "shader", "d3d", "glcache", "dxcache")):
         return "browser_app"
     if any(k in cat for k in ("installer", "application", "store", "msix", "appx", "runtime", "download", "steam", "epic")):
         return "apps_installers"

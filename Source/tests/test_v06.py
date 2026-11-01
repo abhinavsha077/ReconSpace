@@ -50,7 +50,10 @@ class DecisionGuidanceTests(unittest.TestCase):
     def test_process_owner_collection_uses_batched_tasklist_index(self):
         from pathlib import Path
 
-        source = Path("reconspace/windows_collectors.py").read_text(encoding="utf-8")
+        p = Path("reconspace/windows_collectors.py")
+        if not p.exists():
+            p = Path(__file__).resolve().parents[1] / "reconspace" / "windows_collectors.py"
+        source = p.read_text(encoding="utf-8")
         self.assertIn("tasklist.exe /V /FO CSV /NH", source)
         self.assertNotIn("Invoke-CimMethod -InputObject $_ -MethodName GetOwner", source)
 
@@ -124,7 +127,10 @@ class DecisionGuidanceTests(unittest.TestCase):
     def test_cli_configures_replacement_for_limited_windows_console_encodings(self):
         from pathlib import Path
 
-        source = Path("reconspace/cli.py").read_text(encoding="utf-8")
+        p = Path("reconspace/cli.py")
+        if not p.exists():
+            p = Path(__file__).resolve().parents[1] / "reconspace" / "cli.py"
+        source = p.read_text(encoding="utf-8")
         self.assertIn('reconfigure(encoding="utf-8", errors="replace")', source)
 
     def test_edge_and_webview_are_not_counted_as_cleanup_opportunities(self):

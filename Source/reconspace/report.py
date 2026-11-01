@@ -94,6 +94,7 @@ def report_markdown(report: ScanReport | dict[str, Any], max_items: int = 40) ->
                 category_group=f.get("category_group", ""),
                 evidence=f.get("evidence") or {},
                 priority_score=float(f.get("priority_score") or 0.0),
+                tier=int(f.get("tier") or 2),
             ))
 
     used_pct = f" ({int(used_fs / total_fs * 100)}%)" if total_fs and used_fs else ""

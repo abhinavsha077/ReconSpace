@@ -3,6 +3,8 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
+import shutil
 import urllib.error
 import urllib.request
 from dataclasses import asdict, dataclass, field
@@ -10,21 +12,55 @@ from typing import Any
 
 from .privacy import redact_report
 from .report import format_bytes
+from .windows_collectors import run_ai_cli_command
+
+CLI_PROVIDERS: set[str] = {
+    "codex",
+    "codex_cli",
+    "codex-cli",
+    "antigravity",
+    "ags",
+    "antigravity_cli",
+    "ags_cli",
+    "antigravity-cli",
+    "ags-cli",
+    "gemini_cli",
+    "gemini-cli",
+    "claude_cli",
+    "claude-cli",
+    "custom_cli",
+    "custom-cli",
+}
+
+ANSI_ESCAPE_RE = re.compile(r"\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])")
+
+
+def strip_ansi_escapes(text: str) -> str:
+    """Strip ANSI terminal color and cursor control sequences from text."""
+    if not text:
+        return ""
+    return ANSI_ESCAPE_RE.sub("", text)
 
 
 @dataclass(slots=True)
 class AIProviderConfig:
-    provider: str = "openai"  # "openai", "anthropic", "gemini", "ollama", "heuristic", "mock"
+    provider: str = "openai"  # "openai", "anthropic", "gemini", "ollama", "heuristic", "mock", "codex", "antigravity", "ags", etc.
     api_key: str = ""
     model: str = ""
     endpoint: str = ""
     temperature: float = 0.2
     timeout_seconds: float = 60.0
+    cli_command: str = ""  # Custom executable or path (e.g. "codex", "antigravity", "ags")
+    cli_args: str = ""     # Additional command line flags or overrides
+    fallback_to_heuristic: bool = True  # Automatically fall back to heuristic advisor if CLI/API fails
+
+    def is_cli_provider(self) -> bool:
+        return self.provider.lower().replace("-", "_") in CLI_PROVIDERS
 
     def resolve_endpoint(self) -> str:
         if self.endpoint:
             return self.endpoint
-        p = self.provider.lower()
+        p = self.provider.lower().replace("-", "_")
         if p == "openai":
             return "https://api.openai.com/v1/chat/completions"
         if p == "anthropic":
@@ -39,7 +75,7 @@ class AIProviderConfig:
     def resolve_model(self) -> str:
         if self.model:
             return self.model
-        p = self.provider.lower()
+        p = self.provider.lower().replace("-", "_")
         if p == "openai":
             return "gpt-4o"
         if p == "anthropic":
@@ -48,12 +84,22 @@ class AIProviderConfig:
             return "gemini-1.5-flash"
         if p == "ollama":
             return "llama3:latest"
+        if p in {"codex", "codex_cli"}:
+            return "codex-cli-agent"
+        if p in {"antigravity", "ags", "antigravity_cli", "ags_cli"}:
+            return "antigravity-agent"
+        if p in {"gemini_cli"}:
+            return "gemini-cli-agent"
+        if p in {"claude_cli"}:
+            return "claude-cli-agent"
+        if p in {"custom_cli"}:
+            return "custom-cli-agent"
         return "reconspace-heuristic"
 
     def resolve_api_key(self) -> str:
         if self.api_key:
             return self.api_key
-        p = self.provider.lower()
+        p = self.provider.lower().replace("-", "_")
         if p == "openai":
             return os.environ.get("OPENAI_API_KEY", "") or os.environ.get("RECONSPACE_AI_KEY", "")
         if p == "anthropic":
@@ -209,10 +255,24 @@ def build_condensed_audit_context(report: dict[str, Any]) -> dict[str, Any]:
     net_data = _extract_collector(collectors, "network_adapters_telemetry") or {}
     # Windows update cache
     wu_data = _extract_collector(collectors, "windows_update_cache") or {}
+    # Drive media types & seek penalty
+    drive_media = _extract_collector(collectors, "drive_media_types") or {}
+    # WSL / Docker VHDX
+    wsl_vhdx = _extract_collector(collectors, "wsl_docker_vhdx") or {}
+    # Cloud sync residue
+    cloud_sync = _extract_collector(collectors, "cloud_sync_residue") or {}
+    # Legacy package stores
+    pkg_stores = _extract_collector(collectors, "legacy_package_stores") or {}
+    # App installer correlations
+    installers_data = _extract_collector(collectors, "app_installer_correlations") or {}
+    # Archive correlations
+    archives_data = _extract_collector(collectors, "archive_directory_correlations") or {}
+    # Ephemeral dev builds
+    dev_builds_data = _extract_collector(collectors, "ephemeral_dev_builds") or {}
 
-    # Top findings condensed (max 15)
+    # Top findings condensed (max 40)
     top_findings = []
-    for f in findings[:15]:
+    for f in findings[:40]:
         if isinstance(f, dict):
             top_findings.append({
                 "title": f.get("title", ""),
@@ -220,8 +280,8 @@ def build_condensed_audit_context(report: dict[str, Any]) -> dict[str, Any]:
                 "category": f.get("category", ""),
                 "disposition": f.get("disposition", ""),
                 "risk": f.get("risk", ""),
-                "path": f.get("path", "")[:120],
-                "why_it_exists": f.get("why_it_exists", "")[:160],
+                "path": f.get("path", "")[:500],
+                "why_it_exists": f.get("why_it_exists", "")[:240],
             })
 
     # High-risk startup or unsigned persistence targets
@@ -292,6 +352,13 @@ def build_condensed_audit_context(report: dict[str, Any]) -> dict[str, Any]:
                 "download_bytes": wu_data.get("software_distribution_download_bytes", 0),
                 "datastore_bytes": wu_data.get("software_distribution_datastore_bytes", 0),
             },
+            "drive_media": drive_media,
+            "wsl_vhdx": wsl_vhdx,
+            "cloud_sync": cloud_sync,
+            "package_stores": pkg_stores,
+            "installer_correlations": installers_data,
+            "archive_correlations": archives_data,
+            "dev_builds": dev_builds_data,
         },
         "top_findings": top_findings,
         "installed_applications_count": len(applications),
@@ -321,11 +388,38 @@ def build_advisor_prompt(report: dict[str, Any], redact: bool = True) -> tuple[s
 
 def _clean_json_text(text: str) -> str:
     """Strip markdown code fences and whitespace from LLM text."""
-    s = text.strip()
+    s = strip_ansi_escapes(text).strip()
     match = re.search(r"```(?:json)?\s*([\s\S]*?)\s*```", s)
     if match:
         return match.group(1).strip()
     return s
+
+
+def _extract_json_object(text: str) -> dict[str, Any] | None:
+    """Attempt to find and parse a valid JSON object within text, including fenced blocks or substrings."""
+    if not text or not text.strip():
+        return None
+    cleaned = _clean_json_text(text)
+    try:
+        data = json.loads(cleaned)
+        if isinstance(data, dict):
+            return data
+    except Exception:
+        pass
+
+    # Search for candidate JSON object from first { to last }
+    first_brace = cleaned.find("{")
+    last_brace = cleaned.rfind("}")
+    if first_brace != -1 and last_brace > first_brace:
+        candidate = cleaned[first_brace : last_brace + 1]
+        try:
+            data = json.loads(candidate)
+            if isinstance(data, dict):
+                return data
+        except Exception:
+            pass
+
+    return None
 
 
 def generate_heuristic_review(report: dict[str, Any]) -> AIReviewResult:
@@ -485,6 +579,74 @@ def generate_heuristic_review(report: dict[str, Any]) -> AIReviewResult:
             affected_paths=[],
         ))
 
+    # 7. WSL2 / Docker Virtual Disk Compaction
+    wsl_info = internals.get("wsl_vhdx", {})
+    vhdx_bytes = wsl_info.get("total_vhdx_bytes", 0)
+    vhdx_items = wsl_info.get("items", [])
+    if vhdx_bytes > 4 * 1024 * 1024 * 1024:
+        compaction_est = int(vhdx_bytes * 0.4)
+        crit.append(AIRecommendation(
+            id="AIR-C04",
+            category="critical_action",
+            title=f"WSL2 & Docker VHDX Compaction Needed ({format_bytes(vhdx_bytes)})",
+            impact_reclaim_bytes=compaction_est,
+            safety_rating="requires_manual_review",
+            summary=f"WSL2 / Docker virtual disks have expanded to {format_bytes(vhdx_bytes)}. They never shrink automatically on container deletion.",
+            technical_detail="WSL2 dynamic VHDX disks expand as data is written. When Docker removes containers/images, the guest filesystem marks blocks free, but the host VHDX retains peak size until compacted.",
+            suggested_action="wsl --shutdown; Optimize-VHD -Path (Get-ChildItem -Path $env:LOCALAPPDATA\\Docker\\wsl\\disk\\*.vhdx).FullName -Mode Full",
+            affected_paths=[item.get("path", "") for item in vhdx_items if item.get("path")],
+        ))
+
+    # 8. Cloud Sync Residue Purge
+    csync = internals.get("cloud_sync", {})
+    csync_bytes = csync.get("total_bytes", 0)
+    csync_files = csync.get("total_files", 0)
+    if csync_bytes > 10 * 1024 * 1024:
+        quick.append(AIRecommendation(
+            id="AIR-Q07",
+            category="quick_win",
+            title=f"Purge Orphaned Cloud Sync Fragments ({format_bytes(csync_bytes)}, {csync_files:,} Files)",
+            impact_reclaim_bytes=csync_bytes,
+            safety_rating="high_safety",
+            summary=f"Discovered {csync_files:,} abandoned upload chunk fragments from interrupted cloud synchronization.",
+            technical_detail="Google Drive (.tmp.driveupload) and Dropbox (.dropbox.cache) leave orphaned chunk trees. On mechanical HDDs, tens of thousands of fragmented chunks degrade filesystem MFT responsiveness.",
+            suggested_action="# Purge stale upload chunk directories when sync client is idle",
+            affected_paths=[it.get("path", "") for it in csync.get("items", []) if it.get("path")],
+        ))
+
+    # 9. Legacy Package Stores
+    pstores = internals.get("package_stores", {})
+    pstores_bytes = pstores.get("obsolete_bytes_total", 0)
+    pstores_files = pstores.get("obsolete_files_total", 0)
+    if pstores_bytes > 20 * 1024 * 1024:
+        quick.append(AIRecommendation(
+            id="AIR-Q08",
+            category="quick_win",
+            title=f"Purge Superseded Package Manager Stores ({format_bytes(pstores_bytes)}, {pstores_files:,} Files)",
+            impact_reclaim_bytes=pstores_bytes,
+            safety_rating="high_safety",
+            summary=f"Older package manager schemas (e.g., .pnpm-store v3/v10) hold {format_bytes(pstores_bytes)} of superseded package files.",
+            technical_detail="Package managers update their on-disk storage layout across major releases. The current active store schema is preserved while obsolete directories can be safely purged.",
+            suggested_action="# Purge obsolete .pnpm-store version directories; keep active v11",
+            affected_paths=[s.get("path", "") for s in pstores.get("stores", []) if s.get("safe_to_clean")],
+        ))
+
+    # 10. Redundant Standalone Installers
+    insts = internals.get("installer_correlations", {})
+    inst_bytes = insts.get("reclaimable_bytes", 0)
+    if inst_bytes > 50 * 1024 * 1024:
+        quick.append(AIRecommendation(
+            id="AIR-Q09",
+            category="quick_win",
+            title=f"Purge Redundant Standalone Installers ({format_bytes(inst_bytes)})",
+            impact_reclaim_bytes=inst_bytes,
+            safety_rating="high_safety",
+            summary=f"Identified standalone .exe/.msi setup kits for software that is already installed on this machine.",
+            technical_detail="Registry inspection confirmed matching applications are registered and active. Standalone installation files in downloads or soft directories are safe to delete.",
+            suggested_action="# Review and delete matching installer executables in Downloads/Soft Installed",
+            affected_paths=[m.get("installer_path", "") for m in insts.get("matches", []) if m.get("installer_path")],
+        ))
+
     # 7. Safety Warnings (Developer workspace guards)
     warns.append(AIRecommendation(
         id="AIR-S01",
@@ -507,6 +669,17 @@ def generate_heuristic_review(report: dict[str, Any]) -> AIReviewResult:
         technical_detail="WinSxS utilizes NTFS hardlinks. Direct deletion corrupts the Windows component store and prevents future security updates. Use only official DISM tooling.",
         suggested_action="dism.exe /Online /Cleanup-Image /AnalyzeComponentStore",
         affected_paths=["C:\\Windows\\WinSxS"],
+    ))
+    warns.append(AIRecommendation(
+        id="AIR-S03",
+        category="safety_warning",
+        title="Cybersecurity Tooling & Penetration Testing Labs Protected (Tier 3)",
+        impact_reclaim_bytes=0,
+        safety_rating="do_not_touch",
+        summary="Protected intentional tooling: Kali VM, Burp Suite, Wireshark, Metasploit, Wazuh SIEM, and PGP keys are strictly preserved.",
+        technical_detail="Security frameworks, wordlists, packet captures, and vulnerability testing environments are classified as Tier 3 Intentional Tooling and never flagged as junk.",
+        suggested_action="# Protected security tooling: keep safe from automated cleanup",
+        affected_paths=[],
     ))
 
     # 8. Explainers
@@ -532,6 +705,22 @@ def generate_heuristic_review(report: dict[str, Any]) -> AIReviewResult:
         suggested_action="Get-CimInstance Win32_PageFileUsage",
         affected_paths=[],
     ))
+
+    dmedia = internals.get("drive_media", {})
+    if dmedia.get("root_is_mechanical"):
+        speed = dmedia.get("root_spindle_speed") or 5400
+        penalty = dmedia.get("root_seek_penalty_factor") or 4.0
+        expls.append(AIRecommendation(
+            id="AIR-E03",
+            category="explainer",
+            title=f"5400 RPM Spindle Latency & High File-Count Seek Penalty (~{penalty}x)",
+            impact_reclaim_bytes=0,
+            safety_rating="high_safety",
+            summary=f"Drive {dmedia.get('root_drive', 'T:')} is a mechanical SATA HDD ({speed} RPM). File count matters more than byte count.",
+            technical_detail=f"Rotational hard drives have 10-15 ms mechanical head seek times. Accumulating over 50,000 files in build caches (.pnpm-store) or cloud sync folders (.tmp.driveupload) creates severe MFT fragmentation and system stalls. Purging high file count folders restores responsiveness.",
+            suggested_action="# Prioritize clearing fragmented file trees over large single video/ISO files",
+            affected_paths=[],
+        ))
 
     # Calculate wellness score
     free_pct = storage.get("free_percentage", 100)
@@ -642,13 +831,460 @@ def _parse_ai_json_response(
     )
 
 
+def find_cli_executable(provider: str, custom_command: str = "") -> str | None:
+    """Resolve local path to an AI CLI tool (Codex, Antigravity/AGS, Gemini, Claude, or custom)."""
+    p = provider.lower().replace("-", "_")
+    if custom_command:
+        direct = os.path.expandvars(os.path.expanduser(custom_command.strip()))
+        if os.path.isabs(direct) and os.path.isfile(direct):
+            return direct
+        found = shutil.which(direct)
+        if found:
+            return found
+        return direct
+
+    candidates: list[str] = []
+    if p in {"codex", "codex_cli"}:
+        for name in ("codex", "codex.exe", "codex.cmd"):
+            w = shutil.which(name)
+            if w:
+                return w
+        local_app = os.environ.get("LOCALAPPDATA", "")
+        if local_app:
+            candidates.append(os.path.join(local_app, "Programs", "OpenAI", "Codex", "bin", "codex.exe"))
+        candidates.append(os.path.expanduser("~/.codex/bin/codex.exe"))
+
+    elif p in {"antigravity", "ags", "antigravity_cli", "ags_cli"}:
+        for name in ("ags", "ags.cmd", "ags.exe", "antigravity", "antigravity.cmd", "antigravity.exe"):
+            w = shutil.which(name)
+            if w:
+                return w
+        candidates.append(r"T:\Soft Installed\Antigravity\bin\antigravity.cmd")
+        local_app = os.environ.get("LOCALAPPDATA", "")
+        if local_app:
+            candidates.append(os.path.join(local_app, "Programs", "Antigravity IDE", "bin", "antigravity.cmd"))
+            candidates.append(os.path.join(local_app, "Programs", "Antigravity", "bin", "antigravity.cmd"))
+        prog_files = os.environ.get("ProgramFiles", "")
+        if prog_files:
+            candidates.append(os.path.join(prog_files, "Antigravity", "bin", "antigravity.cmd"))
+            candidates.append(os.path.join(prog_files, "Antigravity IDE", "bin", "antigravity.cmd"))
+
+    elif p in {"gemini_cli"}:
+        for name in ("gemini", "gemini.cmd", "gemini.bat", "gemini.exe"):
+            w = shutil.which(name)
+            if w:
+                return w
+        app_data = os.environ.get("APPDATA", "")
+        if app_data:
+            candidates.append(os.path.join(app_data, "npm", "gemini.cmd"))
+            candidates.append(os.path.join(app_data, "npm", "gemini.bat"))
+
+    elif p in {"claude_cli"}:
+        for name in ("claude", "claude.cmd", "claude.exe"):
+            w = shutil.which(name)
+            if w:
+                return w
+        app_data = os.environ.get("APPDATA", "")
+        if app_data:
+            candidates.append(os.path.join(app_data, "npm", "claude.cmd"))
+
+    for c in candidates:
+        if c and os.path.isfile(c):
+            return c
+
+    return shutil.which(provider)
+
+
+def detect_available_clis() -> list[dict[str, Any]]:
+    """Scan and probe local machine for installed AI CLI tools."""
+    entries = []
+
+    # 1. Antigravity / AGS CLI
+    ag_path = find_cli_executable("antigravity")
+    entries.append({
+        "id": "antigravity",
+        "name": "Antigravity / AGS CLI",
+        "available": bool(ag_path and os.path.isfile(ag_path)),
+        "path": ag_path or "",
+        "description": "Antigravity suite AI assistant CLI (uses local session, no extra API key required)",
+    })
+
+    # 2. OpenAI Codex CLI
+    codex_path = find_cli_executable("codex")
+    entries.append({
+        "id": "codex",
+        "name": "Codex CLI",
+        "available": bool(codex_path and os.path.isfile(codex_path)),
+        "path": codex_path or "",
+        "description": "OpenAI Codex CLI agent (uses existing login/auth, no API key required)",
+    })
+
+    # 3. Google Gemini CLI
+    gemini_path = find_cli_executable("gemini_cli")
+    entries.append({
+        "id": "gemini_cli",
+        "name": "Gemini CLI",
+        "available": bool(gemini_path and os.path.isfile(gemini_path)),
+        "path": gemini_path or "",
+        "description": "Google Gemini CLI developer tool (uses local login session)",
+    })
+
+    # 4. Anthropic Claude CLI
+    claude_path = find_cli_executable("claude_cli")
+    entries.append({
+        "id": "claude_cli",
+        "name": "Claude CLI",
+        "available": bool(claude_path and os.path.isfile(claude_path)),
+        "path": claude_path or "",
+        "description": "Anthropic Claude Code CLI (uses local auth session)",
+    })
+
+    # 5. Ollama Local LLM
+    ollama_path = shutil.which("ollama")
+    entries.append({
+        "id": "ollama",
+        "name": "Ollama (Local LLM)",
+        "available": bool(ollama_path and os.path.isfile(ollama_path)),
+        "path": ollama_path or "",
+        "description": "Local offline neural network models (Llama 3, Mistral, Phi-3)",
+    })
+
+    return entries
+
+
+def _clean_cli_error_message(stderr: str, stdout: str, returncode: int) -> str:
+    """Extract informative error text from CLI stderr/stdout, stripping metadata banners."""
+    combined = (strip_ansi_escapes(stderr).strip() + "\n" + strip_ansi_escapes(stdout).strip()).strip()
+    if not combined:
+        return f"Process exited with code {returncode}"
+    lines = [line.strip() for line in combined.splitlines() if line.strip()]
+    meaningful = [
+        l for l in lines
+        if not re.match(r"^[-=~#*]{3,}$", l)
+        and not any(l.lower().startswith(p) for p in (
+            "workdir:", "model:", "provider:", "approval:", "sandbox:",
+            "reasoning effort:", "reasoning summaries:", "session id:",
+            "reading additional input", "reading from stdin",
+        ))
+    ]
+    if meaningful:
+        err_lines = [l for l in meaningful if re.search(r"\b(error|fatal|fail|denied|unauthorized|invalid|not found|login|auth|exception|timed out)\b", l, re.I)]
+        if err_lines:
+            return " ".join(err_lines[-3:])[:240]
+        return " ".join(meaningful[-3:])[:240]
+    return lines[-1][:240]
+
+
+def _parse_markdown_ai_response(
+    text: str,
+    provider: str,
+    model: str,
+    sanitization_summary: dict[str, Any],
+    report: dict[str, Any] | None = None,
+) -> AIReviewResult:
+    """Parse human-readable Markdown or free-form text advice from an AI model into AIReviewResult."""
+    clean_text = strip_ansi_escapes(text).strip()
+    if not clean_text:
+        return AIReviewResult(
+            ok=False,
+            provider=provider,
+            model=model,
+            summary_verdict="Empty AI response",
+            overall_score=0,
+            error="CLI returned empty output",
+        )
+
+    score = 85
+    score_match = re.search(r"(?:overall\s*score|health\s*score|wellness\s*score|score)[:\s]+([0-9]{1,3})(?:/100)?", clean_text, re.IGNORECASE)
+    if score_match:
+        try:
+            score = max(0, min(100, int(score_match.group(1))))
+        except Exception:
+            pass
+
+    verdict = ""
+    verdict_match = re.search(r"(?:##\s*Executive Summary|Summary|Verdict)[:\s]*\n+>*\s*([^\n#]+)", clean_text, re.IGNORECASE)
+    if verdict_match:
+        verdict = verdict_match.group(1).strip()
+    else:
+        for line in clean_text.splitlines():
+            line_s = line.strip().lstrip("#").lstrip(">").strip()
+            if line_s and len(line_s) > 20 and not line_s.lower().startswith(("reading from stdin", "antigravity", "openai codex")):
+                verdict = line_s[:250]
+                break
+    if not verdict:
+        verdict = "AI Advisor completed audit review with tailored recommendations."
+
+    crit: list[AIRecommendation] = []
+    quick: list[AIRecommendation] = []
+    warns: list[AIRecommendation] = []
+    expls: list[AIRecommendation] = []
+
+    current_cat = "explainer"
+    for line in clean_text.splitlines():
+        line_lower = line.lower()
+        if "critical action" in line_lower:
+            current_cat = "critical_action"
+        elif "quick win" in line_lower:
+            current_cat = "quick_win"
+        elif "safety warning" in line_lower:
+            current_cat = "safety_warning"
+        elif "explainer" in line_lower or "architecture" in line_lower:
+            current_cat = "explainer"
+
+        item_match = re.match(r"^(?:###\s*\[?([A-Za-z0-9_-]+)\]?\s*|[-*]\s*[*_]*)(.+)", line)
+        if item_match:
+            item_title = item_match.group(2).strip(" *#_:")
+            if len(item_title) > 5 and not item_title.lower().startswith(("safety rating", "summary", "technical", "action", "powershell", "affected")):
+                rec = AIRecommendation(
+                    id=f"AIR-CLI{len(crit + quick + warns + expls) + 1:02d}",
+                    category=current_cat,
+                    title=item_title[:100],
+                    summary=item_title,
+                    safety_rating="do_not_touch" if current_cat == "safety_warning" else "high_safety",
+                    technical_detail=line.strip(),
+                )
+                if current_cat == "critical_action":
+                    crit.append(rec)
+                elif current_cat == "quick_win":
+                    quick.append(rec)
+                elif current_cat == "safety_warning":
+                    warns.append(rec)
+                else:
+                    expls.append(rec)
+
+    all_recs = crit + quick + warns + expls
+    if not all_recs:
+        is_error_like = bool(re.search(r"^(error|fatal|fail|warning|usage|reading from stdin):", clean_text, re.I)) or len(clean_text) < 40
+        if is_error_like:
+            return AIReviewResult(
+                ok=False,
+                provider=provider,
+                model=model,
+                summary_verdict="Invalid AI CLI output",
+                overall_score=0,
+                error=clean_text[:250],
+                raw_response=clean_text,
+                sanitization_summary=sanitization_summary,
+            )
+        all_recs.append(AIRecommendation(
+            id="AIR-CLI01",
+            category="explainer",
+            title="AI Systems Audit Advisory",
+            summary=verdict,
+            technical_detail=clean_text[:4000],
+            suggested_action="",
+        ))
+        expls.append(all_recs[0])
+
+    total_reclaim = sum(r.impact_reclaim_bytes for r in (crit + quick))
+
+    return AIReviewResult(
+        ok=True,
+        provider=provider,
+        model=model,
+        summary_verdict=verdict,
+        overall_score=score,
+        recommendations=all_recs,
+        critical_actions=crit,
+        quick_wins=quick,
+        safety_warnings=warns,
+        explainers=expls,
+        total_potential_reclaim_bytes=total_reclaim,
+        raw_response=clean_text,
+        sanitization_summary=sanitization_summary,
+    )
+
+
+def query_cli_advisor(report: dict[str, Any], config: AIProviderConfig, redact: bool = True) -> AIReviewResult:
+    """Execute AI audit review through a local agent CLI (Codex, Antigravity/AGS, Gemini, Claude, or custom)."""
+    provider = config.provider.lower().replace("-", "_")
+    system_prompt, user_prompt, sanitization_summary = build_advisor_prompt(report, redact=redact)
+    combined_prompt = f"{system_prompt}\n\n{user_prompt}"
+
+    exe = find_cli_executable(provider, config.cli_command)
+    model = config.resolve_model()
+
+    if not exe:
+        if config.fallback_to_heuristic:
+            heuristic = generate_heuristic_review(report)
+            heuristic.sanitization_summary["note"] = f"CLI executable for '{config.provider}' was not found. Fallen back to built-in offline heuristic advisor."
+            return heuristic
+        return AIReviewResult(
+            ok=False,
+            provider=config.provider,
+            model=model,
+            summary_verdict="CLI executable not found",
+            overall_score=0,
+            error=f"CLI executable not found for provider '{config.provider}'. Check PATH or provide --cli-path.",
+        )
+
+    cmd = [exe]
+
+    try:
+        if provider in {"codex", "codex_cli"}:
+            cmd.extend(["exec", "--skip-git-repo-check", "--ephemeral", "-s", "read-only", "--color", "never"])
+            if config.model:
+                cmd.extend(["-m", config.model])
+            if config.cli_args:
+                cmd.extend(shlex.split(config.cli_args, posix=False))
+            cmd.append("-")
+
+        elif provider in {"antigravity", "ags", "antigravity_cli", "ags_cli"}:
+            if config.cli_args:
+                cmd.extend(shlex.split(config.cli_args, posix=False))
+            else:
+                cmd.extend(["chat", "--mode", "ask", "-"])
+
+        elif provider in {"gemini_cli"}:
+            cmd.extend(["-o", "json"])
+            if config.model:
+                cmd.extend(["-m", config.model])
+            if config.cli_args:
+                cmd.extend(shlex.split(config.cli_args, posix=False))
+
+        elif provider in {"claude_cli"}:
+            cmd.extend(["-p", "-"])
+            if config.model:
+                cmd.extend(["-m", config.model])
+            if config.cli_args:
+                cmd.extend(shlex.split(config.cli_args, posix=False))
+
+        else:
+            if config.cli_args:
+                args_list = shlex.split(config.cli_args, posix=False)
+                cmd.extend([a.replace("{prompt}", combined_prompt) for a in args_list])
+
+        # Standard input is used across all providers to avoid Windows 32KB command line overflow (WinError 206)
+        input_data = combined_prompt
+
+        returncode, stdout, stderr = run_ai_cli_command(
+            cmd,
+            input_text=input_data,
+            timeout=config.timeout_seconds,
+        )
+
+        raw_text = strip_ansi_escapes(stdout).strip()
+        raw_err = strip_ansi_escapes(stderr).strip()
+
+        if returncode == -1:
+            if config.fallback_to_heuristic:
+                heuristic = generate_heuristic_review(report)
+                heuristic.sanitization_summary["note"] = f"CLI tool '{config.provider}' timed out after {config.timeout_seconds}s. Showing offline heuristic advisor."
+                return heuristic
+            return AIReviewResult(
+                ok=False,
+                provider=config.provider,
+                model=model,
+                summary_verdict="AI CLI execution timed out",
+                overall_score=0,
+                error=f"CLI execution timed out after {config.timeout_seconds}s",
+            )
+
+        if returncode != 0:
+            json_obj = _extract_json_object(raw_text)
+            if json_obj and ("summary_verdict" in json_obj or "overall_score" in json_obj):
+                return _parse_ai_json_response(
+                    json_obj,
+                    provider=config.provider,
+                    model=model,
+                    raw_text=raw_text,
+                    sanitization_summary=sanitization_summary,
+                )
+            err_msg = _clean_cli_error_message(raw_err, raw_text, returncode)
+            if config.fallback_to_heuristic:
+                heuristic = generate_heuristic_review(report)
+                heuristic.sanitization_summary["note"] = f"CLI tool '{config.provider}' failed ({err_msg}). Fallen back to built-in offline heuristic advisor."
+                heuristic.raw_response = raw_err or raw_text
+                return heuristic
+            return AIReviewResult(
+                ok=False,
+                provider=config.provider,
+                model=model,
+                summary_verdict="AI CLI execution failed",
+                overall_score=0,
+                error=err_msg,
+                raw_response=raw_err or raw_text,
+            )
+
+        if not raw_text:
+            if config.fallback_to_heuristic:
+                heuristic = generate_heuristic_review(report)
+                heuristic.sanitization_summary["note"] = f"CLI tool '{config.provider}' exited cleanly but emitted no output. Fallen back to built-in offline heuristic advisor."
+                return heuristic
+            return AIReviewResult(
+                ok=False,
+                provider=config.provider,
+                model=model,
+                summary_verdict="AI CLI returned empty response",
+                overall_score=0,
+                error="CLI process exited with code 0 but emitted no stdout output.",
+            )
+
+        if re.match(r"^Reading from stdin via:\s*\S+", raw_text, re.I):
+            if config.fallback_to_heuristic:
+                heuristic = generate_heuristic_review(report)
+                heuristic.sanitization_summary["note"] = f"CLI tool '{config.provider}' opened an interactive editor session instead of returning headless review text. Fallen back to built-in offline heuristic advisor."
+                return heuristic
+            return AIReviewResult(
+                ok=False,
+                provider=config.provider,
+                model=model,
+                summary_verdict="AI CLI did not return headless output",
+                overall_score=0,
+                error="CLI opened an interactive session instead of returning text output to stdout.",
+                raw_response=raw_text,
+            )
+
+        json_obj = _extract_json_object(raw_text)
+        if json_obj:
+            return _parse_ai_json_response(
+                json_obj,
+                provider=config.provider,
+                model=model,
+                raw_text=raw_text,
+                sanitization_summary=sanitization_summary,
+            )
+
+        parsed_md = _parse_markdown_ai_response(
+            raw_text,
+            provider=config.provider,
+            model=model,
+            sanitization_summary=sanitization_summary,
+            report=report,
+        )
+        if not parsed_md.ok and config.fallback_to_heuristic:
+            heuristic = generate_heuristic_review(report)
+            heuristic.sanitization_summary["note"] = f"CLI tool '{config.provider}' returned unparseable text ({parsed_md.error or 'unrecognized format'}). Fallen back to built-in offline heuristic advisor."
+            heuristic.raw_response = raw_text
+            return heuristic
+        return parsed_md
+
+    except Exception as exc:
+        if config.fallback_to_heuristic:
+            heuristic = generate_heuristic_review(report)
+            heuristic.sanitization_summary["note"] = f"CLI execution error ({type(exc).__name__}: {exc}). Showing offline heuristic advisor."
+            return heuristic
+        return AIReviewResult(
+            ok=False,
+            provider=config.provider,
+            model=model,
+            summary_verdict="Unexpected error during AI CLI execution",
+            overall_score=0,
+            error=f"{type(exc).__name__}: {exc}",
+        )
+
+
 def query_ai_advisor(report: dict[str, Any], config: AIProviderConfig | None = None, redact: bool = True) -> AIReviewResult:
     """Query the configured AI provider with a sanitized audit report and parse structured recommendations."""
     cfg = config or AIProviderConfig()
-    provider = cfg.provider.lower()
+    provider = cfg.provider.lower().replace("-", "_")
 
     if provider in {"heuristic", "mock", "offline"}:
         return generate_heuristic_review(report)
+
+    if provider in CLI_PROVIDERS or cfg.is_cli_provider():
+        return query_cli_advisor(report, config=cfg, redact=redact)
 
     system_prompt, user_prompt, sanitization_summary = build_advisor_prompt(report, redact=redact)
     api_key = cfg.resolve_api_key()

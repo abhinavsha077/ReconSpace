@@ -154,6 +154,39 @@ class WebAppTests(unittest.TestCase):
         self.assertTrue(data.get("ok"))
         self.assertIn("summary_verdict", data)
 
+    def test_ai_clis_endpoint_returns_detected_list(self):
+        status, text = self.request("/api/ai-clis")
+        self.assertEqual(status, 200)
+        data = json.loads(text)
+        self.assertTrue(data.get("ok"))
+        self.assertIn("clis", data)
+        self.assertIsInstance(data["clis"], list)
+        ids = [c["id"] for c in data["clis"]]
+        self.assertIn("antigravity", ids)
+        self.assertIn("codex", ids)
+
+    def test_ai_review_post_with_cli_provider_fallback(self):
+        sample = {
+            "version": "1.1",
+            "root": "C:\\",
+            "findings": [{"id": "t1", "category": "system_cache", "severity": "warn", "title": "Old cache", "reclaimable_bytes": 1000}],
+            "summary": {"reclaimable_bytes": 1000},
+        }
+        status, text = self.request(
+            "/api/ai-review",
+            method="POST",
+            body={
+                "report": sample,
+                "provider": "codex",
+                "cli_command": "nonexistent_fake_codex_bin_xyz",
+                "fallback_to_heuristic": True,
+            },
+        )
+        self.assertEqual(status, 200)
+        data = json.loads(text)
+        self.assertTrue(data.get("ok"))
+        self.assertIn("summary_verdict", data)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -609,7 +609,7 @@ function getPreScanHub(name){
       <div class="panel" style="margin-top:20px;padding:20px">
         <h3 style="margin-top:0;font-size:16px;font-weight:750">AI Advisor Configuration &amp; Setup</h3>
         <p class="small" style="margin-bottom:12px">Configure your AI engine below. Use local CLI agents (Antigravity/AGS, Codex CLI) to run without an extra API key, or connect cloud APIs.</p>
-        <div id="aiDetectedClisPre" style="margin-bottom:14px;display:flex;gap:6px;flex-wrap:wrap"></div>
+        <div id="aiDetectedClisPre" style="margin-bottom:14px;display:flex;gap:6px;flex-wrap:wrap">${renderDetectedCLIsHtml()}</div>
         <div class="grid" style="grid-template-columns:repeat(auto-fit, minmax(220px, 1fr));gap:14px;margin-top:14px">
           <div>
             <label style="display:block;font-size:12px;font-weight:600;margin-bottom:4px">AI Engine / Provider</label>
@@ -626,7 +626,7 @@ function getPreScanHub(name){
                 <option value="openai" ${savedProvider==='openai'?'selected':''}>OpenAI / OpenRouter / Groq</option>
                 <option value="anthropic" ${savedProvider==='anthropic'?'selected':''}>Anthropic Claude</option>
                 <option value="gemini" ${savedProvider==='gemini'?'selected':''}>Google Gemini</option>
-                <option value="ollama" ${savedProvider==='ollama'?'selected':''}>Ollama (Local LLM HTTP)</option>
+                <option value="ollama" ${savedProvider==='ollama'?'selected':''}>Ollama (Local LLM)</option>
               </optgroup>
             </select>
           </div>
@@ -700,6 +700,12 @@ function getPreScanHub(name){
         </div>
       </div>
       <div class="hub-card-grid">
+        <div class="hub-card">
+          <div class="hub-card-head"><div class="hub-card-title"><svg viewBox="0 0 24 24" width="20" height="20" style="margin-right:6px"><use href="#cmm-ico-clean"/></svg> Disposable App Caches (${appCaches.length})</div></div>
+          <div class="hub-card-desc">HTTP, GPU, and package caches across Chrome, Edge, Discord, Spotify, VS Code, and shader caches.</div>
+          <div class="hub-card-value">${bytes(appCacheBytes)}</div>
+          <button type="button" class="secondary" style="margin-top:12px;font-size:11px" onclick="CareFlow.review('app_caches')">Review &amp; Clear App Caches →</button>
+        </div>
         <div class="hub-card">
           <div class="hub-card-head"><div class="hub-card-title"><svg viewBox="0 0 24 24" width="20" height="20" style="margin-right:6px"><use href="#cmm-ico-clean"/></svg> System Cache &amp; Temp</div></div>
           <div class="hub-card-desc">Audit Windows temp, Delivery Optimization, crash dumps, and SoftwareDistribution downloads.</div>
@@ -891,7 +897,6 @@ function applyPage(name,updateHistory=true){
   if(REPORT&&page.views.length&&name!=='home'&&!guided)switchTab(page.views[0],false);
   if(name==='settings')$('.advanced').open=true;
   else if(name==='home')$('.advanced').open=false;
-  if(name==='ai'){ renderDetectedCLIs(); onAIProviderChange(localStorage.getItem('rs_ai_provider')||'heuristic'); }
   if(updateHistory&&location.hash!=='#'+name)history.pushState(null,'','#'+name);
 
   window.scrollTo({top:0,behavior:'instant'});
@@ -1201,7 +1206,11 @@ function decisionBrief(){
 
 function planItems(rows,emptyText){
   if(!rows.length)return `<div class="plan-empty">${esc(emptyText)}</div>`;
-  return `<div class="plan-list">${rows.slice(0,20).map(f=>`<article class="plan-item"><div class="plan-item-head"><div><h4>${esc(f.title)}</h4><span class="pill ${cls(f.disposition)}">${label(f.disposition)}</span> <span class="small">Risk ${esc(f.risk||'unknown')} · Confidence ${esc(f.confidence||'unknown')}</span></div><div class="plan-item-size"><b>${bytes(f.estimated_reclaimable_bytes||0)}</b><span class="small">estimated reclaim</span></div></div><div class="plan-item-path">${esc(f.path)}</div><div class="plan-explain"><div style="grid-column:1/-1"><b>What it is / why it exists</b><p>${esc(f.why_it_exists||'No explanation recorded.')}</p></div><div><b>What you can do</b><p>${esc(f.recommendation||'Review before taking action.')}</p></div><div><b>What can go wrong</b><p>${esc(f.removal_risk||'The effect is unknown; preserve it until ownership is confirmed.')}</p></div></div></article>`).join('')}</div>`;
+  return `<div class="plan-list">${rows.slice(0,20).map(f=>{
+    let t = f.tier || (f.disposition === 'probably_safe_cleanup' ? 1 : (f.disposition === 'manual_review' ? 2 : 3));
+    let tBadge = `<span class="badge ${t === 1 ? 'safe' : (t === 2 ? 'review' : 'danger')}" style="font-weight:750;font-size:10px;margin-right:6px">Tier ${t}</span>`;
+    return `<article class="plan-item"><div class="plan-item-head"><div><h4>${tBadge}${esc(f.title)}</h4><span class="pill ${cls(f.disposition)}">${label(f.disposition)}</span> <span class="small">Risk ${esc(f.risk||'unknown')} · Confidence ${esc(f.confidence||'unknown')}</span></div><div class="plan-item-size"><b>${bytes(f.estimated_reclaimable_bytes||0)}</b><span class="small">estimated reclaim</span></div></div><div class="plan-item-path">${esc(f.path)}</div><div class="plan-explain"><div style="grid-column:1/-1"><b>What it is / why it exists</b><p>${esc(f.why_it_exists||'No explanation recorded.')}</p></div><div><b>What you can do</b><p>${esc(f.recommendation||'Review before taking action.')}</p></div><div><b>What can go wrong</b><p>${esc(f.removal_risk||'The effect is unknown; preserve it until ownership is confirmed.')}</p></div></div></article>`;
+  }).join('')}</div>`;
 }
 
 function actionPlan(){
@@ -1263,6 +1272,14 @@ function overview(){
   let dumpsData=(dumpsColl&&dumpsColl.ok&&dumpsColl.data)||{};
   let rbColl=getCollector('recycle_bin_metrics');
   let rbData=(rbColl&&rbColl.ok&&rbColl.data)||{};
+  let driveMediaColl=getCollector('drive_media_types');
+  let driveMediaData=(driveMediaColl&&driveMediaColl.ok&&driveMediaColl.data)||{};
+  let wslColl=getCollector('wsl_docker_vhdx');
+  let wslData=(wslColl&&wslColl.ok&&wslColl.data)||{};
+  let cloudSyncColl=getCollector('cloud_sync_residue');
+  let cloudSyncData=(cloudSyncColl&&cloudSyncColl.ok&&cloudSyncColl.data)||{};
+  let pkgStoresColl=getCollector('legacy_package_stores');
+  let pkgStoresData=(pkgStoresColl&&pkgStoresColl.ok&&pkgStoresColl.data)||{};
 
   let aiBanner = `
     <div class="panel ai-overview-banner" style="margin-top:16px;padding:18px 22px;border-left:4px solid #2c8394;background:linear-gradient(135deg,rgba(44,131,148,0.12),rgba(101,187,204,0.08));display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:16px;border-radius:18px">
@@ -1408,6 +1425,39 @@ function overview(){
             <div class="small" style="margin-top:2px;color:var(--muted)">Webcam, microphone &amp; location access</div>
           </div>
         `}
+
+        <div class="panel" style="padding:14px;border-radius:14px">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">
+            <span style="font-weight:700;font-size:13px">Drive Media &amp; Seek Penalty</span>
+            <span class="badge ${driveMediaData.root_is_mechanical ? 'review' : 'safe'}">${esc(driveMediaData.root_drive || 'Root')}</span>
+          </div>
+          <div style="font-size:16px;font-weight:800">${driveMediaData.root_is_mechanical ? 'Mechanical HDD' : (driveMediaData.root_media_type || 'SSD / NVMe')}</div>
+          <div class="small" style="margin-top:2px;color:var(--muted)">
+            ${driveMediaData.root_is_mechanical ? `<b>${driveMediaData.root_spindle_speed || 5400} RPM</b> · Seek Penalty: <b>~${driveMediaData.root_seek_penalty_factor || 4.0}x</b>` : 'Solid State Media (Zero rotational latency)'}
+          </div>
+        </div>
+
+        ${wslData.total_vhdx_bytes > 0 ? `
+          <div class="panel" style="padding:14px;border-radius:14px">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">
+              <span style="font-weight:700;font-size:13px">WSL2 / Docker VHDX</span>
+              <span class="badge ${wslData.total_vhdx_bytes > 4*1024*1024*1024 ? 'review' : 'safe'}">${wslData.total_vhdx_count} disks</span>
+            </div>
+            <div style="font-size:16px;font-weight:800">${bytes(wslData.total_vhdx_bytes)}</div>
+            <div class="small" style="margin-top:2px;color:var(--muted)">Dynamic disks never auto-shrink; compaction reclaims host space.</div>
+          </div>
+        ` : ''}
+
+        ${(cloudSyncData.total_bytes > 0 || pkgStoresData.obsolete_bytes_total > 0) ? `
+          <div class="panel" style="padding:14px;border-radius:14px">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">
+              <span style="font-weight:700;font-size:13px">Stale Sync &amp; Legacy Stores</span>
+              <span class="badge safe">Tier 1 Safe</span>
+            </div>
+            <div style="font-size:16px;font-weight:800">${bytes((cloudSyncData.total_bytes || 0) + (pkgStoresData.obsolete_bytes_total || 0))}</div>
+            <div class="small" style="margin-top:2px;color:var(--muted)"><b>${((cloudSyncData.total_files || 0) + (pkgStoresData.obsolete_files_total || 0)).toLocaleString()}</b> files causing filesystem latency</div>
+          </div>
+        ` : ''}
       </div>
     </div>
   `;
@@ -1465,7 +1515,14 @@ function findings(){
   
   // Filter by disposition & query first
   let filtered=allRows;
-  if(disp)filtered=filtered.filter(x=>x.disposition===disp);
+  if(disp){
+    if(disp.startsWith('tier:')){
+      let reqT=Number(disp.split(':')[1]);
+      filtered=filtered.filter(x=>(x.tier||(x.disposition==='probably_safe_cleanup'?1:(x.disposition==='manual_review'?2:3)))===reqT);
+    } else {
+      filtered=filtered.filter(x=>x.disposition===disp);
+    }
+  }
   if(q)filtered=filtered.filter(x=>(x.title+' '+x.path+' '+x.category+' '+(x.related_to||[]).join(' ')+' '+(x.why_it_exists||'')+' '+(x.recommendation||'')).toLowerCase().includes(q));
 
   // Category counts under active filters
@@ -1494,7 +1551,7 @@ function findings(){
 
   let totalReclaim=displayRows.reduce((acc,x)=>acc+(x.estimated_reclaimable_bytes||0),0);
 
-  let toolbar=`<div class="toolbar"><input id="findQ" placeholder="Filter title, path, category, tooling…" value="${esc(q)}"><select id="findDisp"><option value="">All dispositions</option>${['probably_safe_cleanup','manual_review','intentional_tooling','do_not_touch','informational'].map(x=>`<option value="${x}" ${disp===x?'selected':''}>${label(x)}</option>`).join('')}</select><select id="findSort"><option value="score" ${sort==='score'?'selected':''}>Priority score</option><option value="reclaim" ${sort==='reclaim'?'selected':''}>Reclaimable size</option><option value="size" ${sort==='size'?'selected':''}>Observed size</option></select><span class="small">${displayRows.length} findings · ${bytes(totalReclaim)} reclaimable</span></div>`;
+  let toolbar=`<div class="toolbar"><input id="findQ" placeholder="Filter title, path, category, tooling…" value="${esc(q)}"><select id="findDisp"><option value="">All Tiers &amp; Dispositions</option><option value="tier:1" ${disp==='tier:1'?'selected':''}>Tier 1: Probably Safe</option><option value="tier:2" ${disp==='tier:2'?'selected':''}>Tier 2: Manual Review</option><option value="tier:3" ${disp==='tier:3'?'selected':''}>Tier 3: Protected Tooling</option>${['probably_safe_cleanup','manual_review','intentional_tooling','do_not_touch','informational'].map(x=>`<option value="${x}" ${disp===x?'selected':''}>${label(x)}</option>`).join('')}</select><select id="findSort"><option value="score" ${sort==='score'?'selected':''}>Priority score</option><option value="reclaim" ${sort==='reclaim'?'selected':''}>Reclaimable size</option><option value="size" ${sort==='size'?'selected':''}>Observed size</option></select><span class="small">${displayRows.length} findings · ${bytes(totalReclaim)} reclaimable</span></div>`;
 
   if(!displayRows.length){
     return pills+toolbar+'<div class="notice">No records were returned for this section.</div>';
@@ -1528,6 +1585,7 @@ function findings(){
           <div class="finding-top">
             <div class="finding-title-box">
               <div class="finding-title">
+                <span class="badge ${f.tier===1?'safe':(f.tier===2?'review':'danger')}" style="font-weight:750;font-size:10px;margin-right:4px">Tier ${f.tier||(f.disposition==='probably_safe_cleanup'?1:(f.disposition==='manual_review'?2:3))}</span>
                 <span>${esc(f.title)}</span>
                 <span class="pill ${cls(f.disposition)}">${label(f.disposition)}</span>
                 ${f.age_days!=null?`<span class="small" style="background:rgba(255,255,255,.05);padding:2px 8px;border-radius:6px">age ${age(f.age_days)}</span>`:''}
@@ -2291,6 +2349,8 @@ function performanceHub(){
 
 function applicationsHub(){
   let apps = REPORT.applications || [];
+  let appCaches = (REPORT.findings || []).filter(f => f.category === 'Application caches');
+  let appCacheBytes = appCaches.reduce((a, x) => a + (x.estimated_reclaimable_bytes || 0), 0);
   let orphColl = getCollector('orphaned_app_data');
   let orphList = (orphColl && orphColl.ok && Array.isArray(orphColl.data)) ? orphColl.data : [];
   let orphBytes = orphList.reduce((a, x) => a + (x.size_bytes || 0), 0);
@@ -2313,6 +2373,10 @@ function applicationsHub(){
         <div>
           <span class="hub-metric-val">${apps.length}</span>
           <span class="hub-metric-lbl">Installed Apps</span>
+        </div>
+        <div>
+          <span class="hub-metric-val safe">${bytes(appCacheBytes)}</span>
+          <span class="hub-metric-lbl">App Caches</span>
         </div>
         <div>
           <span class="hub-metric-val safe">${orphList.length}</span>
@@ -2555,6 +2619,30 @@ function selectAIProvider(val, path){
   onAIProviderChange(val);
 }
 
+function renderDetectedCLIsHtml(){
+  if(!DETECTED_CLIS || !DETECTED_CLIS.length){
+    return '<span class="small" style="color:var(--muted)">Scanning for local AI CLI agents...</span>';
+  }
+  let available = DETECTED_CLIS.filter(c => c.available);
+  if(!available.length){
+    return '<span class="small" style="color:var(--muted)">No installed AI CLIs detected on PATH; offline heuristic engine and cloud API options ready.</span>';
+  }
+  return '<span style="font-size:11px;font-weight:750;color:var(--muted);align-self:center;margin-right:4px">Detected On This PC:</span>' +
+    available.map(c => `
+      <button type="button" class="chip safe" style="cursor:pointer;font-size:11px;padding:3px 8px" onclick="selectAIProvider('${c.id}', '${esc(c.path).replace(/\\/g, '\\\\')}')" title="${esc(c.path)} — click to select">
+        ✓ ${esc(c.name)}
+      </button>
+    `).join('');
+}
+
+function renderDetectedCLIs(){
+  let html = renderDetectedCLIsHtml();
+  ['#aiDetectedClis', '#aiDetectedClisPre'].forEach(boxId=>{
+    let container = $(boxId);
+    if(container) container.innerHTML = html;
+  });
+}
+
 async function loadDetectedCLIs(){
   try{
     let resp = await fetch('/api/ai-clis?token=' + encodeURIComponent(token));
@@ -2563,25 +2651,6 @@ async function loadDetectedCLIs(){
     DETECTED_CLIS = data.clis || [];
     renderDetectedCLIs();
   }catch(e){}
-}
-
-function renderDetectedCLIs(){
-  if(!DETECTED_CLIS || !DETECTED_CLIS.length) return;
-  ['#aiDetectedClis', '#aiDetectedClisPre'].forEach(boxId=>{
-    let container = $(boxId);
-    if(!container) return;
-    let available = DETECTED_CLIS.filter(c => c.available);
-    if(!available.length){
-      container.innerHTML = '<span class="small" style="color:var(--muted)">No installed AI CLIs detected on PATH; offline heuristic engine and cloud API options ready.</span>';
-      return;
-    }
-    container.innerHTML = '<span style="font-size:11px;font-weight:700;color:var(--muted);align-self:center;margin-right:4px">Detected On This PC:</span>' +
-      available.map(c => `
-        <button type="button" class="chip safe" style="cursor:pointer;font-size:11px;padding:3px 8px" onclick="selectAIProvider('${c.id}', '${esc(c.path).replace(/\\/g, '\\\\')}')" title="${esc(c.path)} — click to select">
-          ✓ ${esc(c.name)}
-        </button>
-      `).join('');
-  });
 }
 
 function setAICategoryFilter(cat){
@@ -2762,7 +2831,7 @@ function aiReviewView(){
     <!-- Configuration Card -->
     <div class="panel" style="margin-top:20px;padding:20px">
       <h3 style="margin-top:0;font-size:16px;font-weight:750">AI Advisor Configuration</h3>
-      <div id="aiDetectedClis" style="margin-bottom:14px;display:flex;gap:6px;flex-wrap:wrap"></div>
+      <div id="aiDetectedClis" style="margin-bottom:14px;display:flex;gap:6px;flex-wrap:wrap">${renderDetectedCLIsHtml()}</div>
       <div class="grid" style="grid-template-columns:repeat(auto-fit, minmax(220px, 1fr));gap:14px;margin-top:14px">
         <div>
           <label style="display:block;font-size:12px;font-weight:600;margin-bottom:4px">AI Engine / Provider</label>
@@ -2779,7 +2848,7 @@ function aiReviewView(){
               <option value="openai" ${savedProvider==='openai'?'selected':''}>OpenAI / OpenRouter / Groq</option>
               <option value="anthropic" ${savedProvider==='anthropic'?'selected':''}>Anthropic Claude</option>
               <option value="gemini" ${savedProvider==='gemini'?'selected':''}>Google Gemini</option>
-              <option value="ollama" ${savedProvider==='ollama'?'selected':''}>Ollama (Local LLM HTTP)</option>
+              <option value="ollama" ${savedProvider==='ollama'?'selected':''}>Ollama (Local LLM)</option>
             </optgroup>
           </select>
         </div>
@@ -2958,7 +3027,7 @@ function render(){
   else if(v==='files')h=simpleTable(REPORT.top_files||[],[['Logical',x=>bytes(x.size_bytes)],['Allocated',x=>x.allocated_bytes==null?'Unknown':bytes(x.allocated_bytes)],['Type',x=>esc(x.extension||'(none)')],['Modified',x=>x.modified_ts?new Date(x.modified_ts*1000).toLocaleString():''],['Links',x=>String(x.link_count||1)],['Path',x=>esc(x.path),'pathcell']]);
   else if(v==='duplicates')h=duplicates();
   else if(v==='tooling')h=tooling();
-  else if(v==='apps')h=simpleTable(REPORT.applications||[],[['Size',x=>bytes(x.estimated_size_bytes)],['Application',x=>`<b>${esc(x.name)}</b><div class="small">${esc(x.publisher)} · ${esc(x.version)}</div>`],['Class',x=>esc(x.classification)],['Install location',x=>esc(x.install_location),'pathcell']]);
+  else if(v==='apps')h=simpleTable(REPORT.applications||[],[['Size',x=>bytes(x.estimated_size_bytes)],['Application',x=>`<b>${esc(x.name)}</b><div class="small">${esc(x.publisher)} · ${esc(x.version)}</div>`],['Class',x=>esc(x.classification)],['Cache & Clean',x=>{const c=(REPORT.findings||[]).find(f=>f.category==='Application caches'&&(f.related_to||[]).some(r=>r.toLowerCase()===x.name.toLowerCase()));return c?`<button type="button" class="secondary" style="font-size:10px;padding:3px 8px" onclick="CareFlow.cleanAppCache('${esc(x.name)}','${esc(c.path)}')">🧹 Clear (${bytes(c.estimated_reclaimable_bytes)})</button>`:'<span class="small" style="color:var(--text-dim)">-</span>';}],['Install location',x=>esc(x.install_location),'pathcell']]);
   else if(v==='ownership')h=ownership();
   else if(v==='processes')h=processes();
   else if(v==='trust')h=trust();
@@ -3343,7 +3412,7 @@ function planMarkdown(){
       '- Approval: **PENDING_REVIEW**',
       `- Path: \`${p}\``,
       `- Observed / estimated reclaimable: **${bytes(f.size_bytes)} / ${bytes(f.estimated_reclaimable_bytes)}**`,
-      `- Disposition: **${f.disposition}** | Risk: **${f.risk}** | Confidence: **${f.confidence}** | Priority: **${Number(f.priority_score||0).toFixed(1)}**`,
+      `- Disposition: **${f.disposition}** [Tier ${f.tier || (f.disposition==='probably_safe_cleanup'?1:2)}] | Risk: **${f.risk}** | Confidence: **${f.confidence}** | Priority: **${Number(f.priority_score||0).toFixed(1)}**`,
       `- Why it exists: ${f.why_it_exists}`,
       `- Recommended management: ${f.recommendation}`,
       `- Risk if removed: ${f.removal_risk}`,
@@ -3378,15 +3447,11 @@ function startAuditWithAI(){
   let key = $('#aiApiKeyInputPre') ? $('#aiApiKeyInputPre').value.trim() : '';
   let mod = $('#aiModelInputPre') ? $('#aiModelInputPre').value.trim() : '';
   let ep = $('#aiEndpointInputPre') ? $('#aiEndpointInputPre').value.trim() : '';
-  let cliCmd = $('#aiCliCommandInputPre') ? $('#aiCliCommandInputPre').value.trim() : '';
-  let cliArgs = $('#aiCliArgsInputPre') ? $('#aiCliArgsInputPre').value.trim() : '';
   try{
     if(prov) localStorage.setItem('rs_ai_provider', prov);
     if(key) localStorage.setItem('rs_ai_key', key);
     if(mod) localStorage.setItem('rs_ai_model', mod);
     if(ep) localStorage.setItem('rs_ai_endpoint', ep);
-    if(cliCmd) localStorage.setItem('rs_ai_cli_cmd', cliCmd);
-    if(cliArgs) localStorage.setItem('rs_ai_cli_args', cliArgs);
   }catch(e){}
   navigatePage('home');
   $('#scan').click();
@@ -3421,8 +3486,8 @@ async function handleReportImport(e){
 $('#profile').onchange=profileHint;
 initTabs();
 profileHint();
-loadDetectedCLIs();
 poll();
+loadDetectedCLIs();
 </script>
 </body>
 </html>'''.replace("__PROFILES__", profiles).replace("__VERSION__", __version__).replace("__CARE_CSS__", "\n".join(files("reconspace").joinpath("assets", name).read_text(encoding="utf-8") for name in ("care.css", "experience.css", "care-flow.css"))).replace("__CARE_MOTION__", files("reconspace").joinpath("assets/care-motion.js").read_text(encoding="utf-8")).replace("__SPACE_LENS__", files("reconspace").joinpath("assets/space-lens.js").read_text(encoding="utf-8")).replace("__CARE_FLOW__", files("reconspace").joinpath("assets/care-flow.js").read_text(encoding="utf-8"))

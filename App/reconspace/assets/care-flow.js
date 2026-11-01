@@ -1,7 +1,7 @@
 /* Guided review state stays in this tab's memory; exports are plans, never execution. */
 const CareFlow=(()=>{
   const modules={
-    cleanup:{title:'Cleanup',action:'Review storage candidates',groups:[['safe','Lower-risk review','findings'],['manual','Manual review','findings'],['protected','Protected & intentional','findings']]},
+    cleanup:{title:'Cleanup',action:'Review storage candidates',groups:[['safe','Lower-risk review','findings'],['app_caches','Application Caches','findings'],['manual','Manual review','findings'],['protected','Protected & intentional','findings']]},
     protection:{title:'Protection',action:'Review protection evidence',groups:[['trust','Signature evidence','binary_trust'],['startup','Startup indicators','startup'],['permissions','Permissions','permissions']]},
     performance:{title:'Performance',action:'Review system activity',groups:[['processes','Running processes','processes'],['startup','Startup entries','startup'],['services','Services','services']]},
     applications:{title:'Applications',action:'Manage application review',groups:[['apps','Installed applications','applications'],['ownership','Related footprints','application_footprints']]},
@@ -16,7 +16,11 @@ const CareFlow=(()=>{
       if(!row.item||typeof row.item!=='object'||Array.isArray(row.item))return false;
       if(module!=='cleanup')return true;
       const disposition=row.item.disposition;
-      return id==='safe'?disposition==='probably_safe_cleanup':id==='manual'?disposition==='manual_review':!['probably_safe_cleanup','manual_review'].includes(disposition);
+      const isAppCache=row.item.category==='Application caches';
+      if(id==='app_caches')return isAppCache;
+      if(id==='safe')return disposition==='probably_safe_cleanup'&&!isAppCache;
+      if(id==='manual')return disposition==='manual_review';
+      return !['probably_safe_cleanup','manual_review'].includes(disposition)&&!isAppCache;
     });
   }
   const title=row=>String(row.item.title||row.item.name||row.item.display_name||row.item.task_name||(Array.isArray(row.item.paths)&&row.item.paths.length?String(row.item.paths[0]).split(/[\\/]/).at(-1)+' · '+row.item.paths.length+' paths':null)||row.item.path||row.item.sha256||'Evidence item');
@@ -113,6 +117,25 @@ const CareFlow=(()=>{
   function download(){if(!receipt)return;const url=URL.createObjectURL(new Blob([receipt.text],{type:'text/markdown;charset=utf-8'})),link=document.createElement('a');link.href=url;link.download=receipt.filename;link.click();setTimeout(()=>URL.revokeObjectURL(url),20000);}
   function prepare(){if(!selected.size)return;receipt={text:planText(),filename:'reconspace-selected-review.md',count:selected.size};document.querySelector('#flowDialog').close();download();navigation('receipt');document.querySelector('#flowContent').innerHTML=`<section class="flow-receipt"><span class="flow-receipt-mark">✓</span><span class="smart-eyebrow">Ready for your decision</span><h2>Your review plan is prepared.</h2><p>${receipt.count} evidence items. No files or system settings were changed.</p><p class="small">The download was requested. Your browser controls the save location.</p><div class="flow-primary"><button onclick="CareFlow.review('${category}')">Back to review</button><button class="secondary" onclick="CareFlow.download()">Download again</button></div></section>`;}
   function clearSelection(){selected.clear();renderReview();}
+  
+  function cleanAppCache(appName, cachePath){
+    const cleanPath = String(cachePath || '').trim();
+    if(!cleanPath) return;
+    let targetRow = [...selected.values()].find(r => path(r) === cleanPath);
+    if(!targetRow){
+      const item = (REPORT?.findings || []).find(f => f.path === cleanPath) || {
+        title: appName + ' Cache',
+        path: cleanPath,
+        estimated_reclaimable_bytes: 0,
+        disposition: 'probably_safe_cleanup'
+      };
+      targetRow = { item, key: 'cleanup:app_caches:' + cleanPath, module: 'cleanup', category: 'app_caches' };
+    }
+    selected.clear();
+    selected.set(targetRow.key, targetRow);
+    confirmCleanup();
+  }
+
   function confirmCleanup(){
     if(!selected.size)return;
     const items=[...selected.values()];
@@ -227,5 +250,5 @@ const CareFlow=(()=>{
 </div>`);
     }
   }
-  return {enterPage,openModule,review,inspect,page,advanced,raw,back,setup,scanStarted,scanFailed,scanFinished,cancelled,failed,confirmPlan,prepare,download,clearSelection,confirmCleanup,executeCleanup};
+  return {enterPage,cleanAppCache,openModule,review,inspect,page,advanced,raw,back,setup,scanStarted,scanFailed,scanFinished,cancelled,failed,confirmPlan,prepare,download,clearSelection,confirmCleanup,executeCleanup};
 })();
