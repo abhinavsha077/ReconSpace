@@ -21,6 +21,19 @@ from .ai_advisor import (
     query_ai_advisor,
     render_ai_review_markdown,
 )
+from .debloat import (
+    apply_debloat_tweak,
+    generate_powershell_recipe,
+    get_tweak_status,
+    list_all_tweaks,
+)
+from .maintenance import (
+    flush_dns,
+    get_all_maintenance_status,
+    get_ram_info,
+    purge_standby_ram,
+    restart_search_indexer,
+)
 from .duplicates import DuplicateScanCancelled
 from .engine import AuditConfig, PROFILE_DEFAULTS, run_audit
 from .scanner import ScanCancelled
@@ -897,6 +910,7 @@ function applyPage(name,updateHistory=true){
   if(REPORT&&page.views.length&&name!=='home'&&!guided)switchTab(page.views[0],false);
   if(name==='settings')$('.advanced').open=true;
   else if(name==='home')$('.advanced').open=false;
+  if(name==='performance') setTimeout(() => loadDebloatTweaks(true), 50);
   if(updateHistory&&location.hash!=='#'+name)history.pushState(null,'','#'+name);
 
   window.scrollTo({top:0,behavior:'instant'});
@@ -2160,7 +2174,10 @@ function performanceHub(){
 
     <!-- RAM Usage Bar -->
     <div class="chart" style="margin-top:20px">
-      <h3>Memory Allocation &amp; Pressure (Win32 GlobalMemoryStatusEx)</h3>
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">
+        <h3 style="margin:0">Memory Allocation &amp; Pressure (Win32 GlobalMemoryStatusEx)</h3>
+        <button type="button" class="primary" style="font-size:12px;padding:6px 14px" id="btnPurgeRam" onclick="runMaintenanceTask('purge_ram')">⚡ Free Up Idle RAM</button>
+      </div>
       <div><b>${bytes(usedPhys)}</b> physical RAM used of <b>${bytes(totalPhys)}</b> · <span class="safe">${bytes(availPhys)} free</span></div>
       <div class="diskbar" style="margin:10px 0"><i style="width:${loadPct}%;background:${loadPct>=85?'var(--bad)':loadPct>=70?'var(--warn)':'var(--primary)'}"></i></div>
       ${totalPage > 0 ? `<div class="small" style="margin-top:4px">Committed Pagefile: <b>${bytes(usedPage)}</b> of <b>${bytes(totalPage)}</b> (${bytes(availPage)} free)</div>` : ''}
@@ -2255,6 +2272,20 @@ function performanceHub(){
       ])}
     </div>
 
+    <!-- Windows Debloat & Privacy Hub (ReviOS / WinUtil Intelligence) -->
+    <div style="margin-top:24px">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
+        <div>
+          <h3 style="margin:0;font-size:16px;font-weight:750">Windows Debloat &amp; Privacy (ReviOS / WinUtil Intelligence)</h3>
+          <span class="small">1-click safe registry optimization with automatic .reg rollback points</span>
+        </div>
+        <button type="button" class="secondary" style="font-size:11px" onclick="loadDebloatTweaks(true)">↻ Refresh Status</button>
+      </div>
+      <div id="debloatContainer" class="hub-card-grid">
+        <div style="grid-column:1/-1;padding:16px;text-align:center;color:var(--text-dim)">Loading debloat intelligence...</div>
+      </div>
+    </div>
+
     <!-- Maintenance Recipes Grid (8 items) -->
     <div style="margin-top:24px">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
@@ -2265,9 +2296,12 @@ function performanceHub(){
         <div class="hub-card">
           <div class="hub-card-title">🌐 Flush DNS Client Cache</div>
           <div class="hub-card-desc">Resolves host connection stalls and stale local DNS lookups.</div>
-          <div class="recipe-box">
-            <span class="recipe-code">Clear-DnsClientCache</span>
-            <button type="button" class="secondary" style="font-size:11px;padding:3px 8px" onclick="copyPath(this, 'Clear-DnsClientCache')">Copy</button>
+          <div style="display:flex;gap:8px;align-items:center;margin-top:8px">
+            <button type="button" class="primary" style="font-size:11px;padding:4px 10px" onclick="runMaintenanceTask('flush_dns')">⚡ Flush DNS Now</button>
+            <div class="recipe-box" style="margin:0;flex:1">
+              <span class="recipe-code">Clear-DnsClientCache</span>
+              <button type="button" class="secondary" style="font-size:11px;padding:3px 8px" onclick="copyPath(this, 'Clear-DnsClientCache')">Copy</button>
+            </div>
           </div>
         </div>
 
@@ -3457,6 +3491,130 @@ function startAuditWithAI(){
   $('#scan').click();
 }
 
+let DEBLOAT_TWEAKS = [];
+async function loadDebloatTweaks(force = false){
+  const container = document.getElementById('debloatContainer');
+  if(!container && !force) return;
+  try {
+    const res = await fetch('/api/debloat/list', {
+      headers: {'X-Session-Token': SESSION_TOKEN}
+    });
+    const data = await res.json();
+    if(data.ok && Array.isArray(data.tweaks)){
+      DEBLOAT_TWEAKS = data.tweaks;
+      renderDebloatCards();
+    }
+  } catch(e){
+    if(container) container.innerHTML = `<div style="grid-column:1/-1;color:var(--bad)">Failed to load debloat status: ${esc(e.message)}</div>`;
+  }
+}
+
+function renderDebloatCards(){
+  const container = document.getElementById('debloatContainer');
+  if(!container) return;
+  if(!DEBLOAT_TWEAKS.length){
+    container.innerHTML = '<div style="grid-column:1/-1;color:var(--text-dim)">No debloat tweaks available.</div>';
+    return;
+  }
+  container.innerHTML = DEBLOAT_TWEAKS.map(t => {
+    const active = t.active;
+    const badge = active 
+      ? '<span class="badge safe" style="font-weight:700">✓ Stripped (Active)</span>' 
+      : '<span class="badge" style="background:var(--card-hover);color:var(--text-dim)">Windows Default</span>';
+    const actionBtn = active
+      ? `<button type="button" class="secondary" style="font-size:11px;padding:4px 10px" onclick="toggleDebloat('${t.id}', false)">Revert to Default</button>`
+      : `<button type="button" class="primary" style="font-size:11px;padding:4px 10px" onclick="toggleDebloat('${t.id}', true)">⚡ Apply Tweak</button>`;
+    return `
+      <div class="hub-card" style="display:flex;flex-direction:column;justify-content:space-between">
+        <div>
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
+            <div class="hub-card-title">${esc(t.title)}</div>
+            ${badge}
+          </div>
+          <div class="hub-card-desc">${esc(t.description)}</div>
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-top:12px;gap:8px">
+          ${actionBtn}
+          <button type="button" class="secondary" style="font-size:10px;padding:3px 6px" onclick="viewTweakRecipe('${t.id}', ${!active})">View Recipe</button>
+        </div>
+      </div>
+    `;
+  }).join('');
+}
+
+async function toggleDebloat(tweakId, enable){
+  const btn = event.target;
+  const orig = btn.innerText;
+  btn.disabled = true;
+  btn.innerText = enable ? 'Applying...' : 'Reverting...';
+  try {
+    const res = await fetch('/api/debloat/toggle', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json', 'X-Session-Token': SESSION_TOKEN},
+      body: JSON.stringify({id: tweakId, enable: enable})
+    });
+    const data = await res.json();
+    if(data.ok){
+      await loadDebloatTweaks(true);
+    } else {
+      alert('Debloat Error: ' + (data.message || 'Action failed'));
+    }
+  } catch(e){
+    alert('Request failed: ' + e.message);
+  } finally {
+    btn.disabled = false;
+    btn.innerText = orig;
+  }
+}
+
+async function viewTweakRecipe(tweakId, enable){
+  try {
+    const res = await fetch('/api/debloat/recipe', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json', 'X-Session-Token': SESSION_TOKEN},
+      body: JSON.stringify({id: tweakId, enable: enable})
+    });
+    const data = await res.json();
+    if(data.ok && data.recipe){
+      prompt('PowerShell Recipe (Ctrl+C to copy):', data.recipe);
+    }
+  } catch(e){}
+}
+
+async function runMaintenanceTask(task){
+  const btn = event.target;
+  const orig = btn.innerHTML;
+  btn.disabled = true;
+  btn.innerHTML = '⏳ Running...';
+  try {
+    const res = await fetch('/api/maintenance/run', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json', 'X-Session-Token': SESSION_TOKEN},
+      body: JSON.stringify({task: task})
+    });
+    const data = await res.json();
+    if(data.ok){
+      alert(data.message || 'Task completed successfully.');
+      if(REPORT && data.ram && REPORT.collectors){
+        const coll = REPORT.collectors.find(c => c.name === 'system_memory_status');
+        if(coll && coll.data){
+          coll.data.available_physical_bytes = data.ram.available_bytes;
+          coll.data.used_physical_bytes = data.ram.used_bytes;
+          coll.data.memory_load_pct = data.ram.load_percent;
+          render();
+        }
+      }
+    } else {
+      alert('Maintenance failed: ' + (data.message || data.error || 'Unknown error'));
+    }
+  } catch(e){
+    alert('Request error: ' + e.message);
+  } finally {
+    btn.disabled = false;
+    btn.innerHTML = orig;
+  }
+}
+
 async function handleReportImport(e){
   let file = e.target.files && e.target.files[0];
   if(!file) return;
@@ -3572,6 +3730,13 @@ class Handler(BaseHTTPRequestHandler):
         if parsed.path == "/api/ai-clis":
             self._send_json({"ok": True, "clis": detect_available_clis()})
             return
+        if parsed.path == "/api/debloat/list":
+            self._send_json({"ok": True, "tweaks": list_all_tweaks()})
+            return
+        if parsed.path == "/api/maintenance/status":
+            self._send_json({"ok": True, "status": get_all_maintenance_status()})
+            return
+
         self._send_json({"error": "not found"}, 404)
 
     def do_POST(self) -> None:
@@ -3644,6 +3809,56 @@ class Handler(BaseHTTPRequestHandler):
                 result = query_ai_advisor(custom_report, config=cfg, redact=redact)
                 self._send_json(ai_review_to_json(result))
                 return
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, 500)
+                return
+
+        if parsed.path == "/api/debloat/toggle":
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                body = json.loads(self.rfile.read(length) or b"{}", parse_constant=_reject_json_constant) if length > 0 else {}
+                tweak_id = str(body.get("id") or "")
+                enable = bool(body.get("enable", True))
+                ok, msg = apply_debloat_tweak(tweak_id, enable)
+                self._send_json({"ok": ok, "message": msg, "tweak": get_tweak_status(tweak_id)})
+                return
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, 500)
+                return
+
+        if parsed.path == "/api/debloat/recipe":
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                body = json.loads(self.rfile.read(length) or b"{}", parse_constant=_reject_json_constant) if length > 0 else {}
+                tweak_id = str(body.get("id") or "")
+                enable = bool(body.get("enable", True))
+                recipe = generate_powershell_recipe(tweak_id, enable)
+                self._send_json({"ok": True, "recipe": recipe})
+                return
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, 500)
+                return
+
+        if parsed.path == "/api/maintenance/run":
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                body = json.loads(self.rfile.read(length) or b"{}", parse_constant=_reject_json_constant) if length > 0 else {}
+                task = str(body.get("task") or "")
+                if task == "purge_ram":
+                    ok, freed, msg = purge_standby_ram()
+                    self._send_json({"ok": ok, "freed_bytes": freed, "message": msg, "ram": get_ram_info()})
+                    return
+                elif task == "flush_dns":
+                    ok, msg = flush_dns()
+                    self._send_json({"ok": ok, "message": msg})
+                    return
+                elif task == "restart_search":
+                    ok, msg = restart_search_indexer()
+                    self._send_json({"ok": ok, "message": msg})
+                    return
+                else:
+                    self._send_json({"ok": False, "error": f"Unknown maintenance task: {task}"}, 400)
+                    return
             except Exception as exc:
                 self._send_json({"ok": False, "error": str(exc)}, 500)
                 return
