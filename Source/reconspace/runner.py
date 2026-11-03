@@ -297,3 +297,207 @@ def execute_approved_plan(
         "timestamp": time.time(),
         "actions": actions_log,
     }
+
+
+
+APP_PROCESS_LOCK_MAP = {
+    "google\\chrome": ["chrome.exe"],
+    "microsoft\\edge": ["msedge.exe"],
+    "bravesoftware\\brave-browser": ["brave.exe"],
+    "mozilla\\firefox": ["firefox.exe"],
+    "discord": ["discord.exe"],
+    "code": ["code.exe"],
+    "spotify": ["spotify.exe"],
+    "telegram": ["telegram.exe"],
+    "slack": ["slack.exe"],
+}
+
+
+def check_active_process_locks(path: str) -> list[str]:
+    """Check if any running application might be actively writing/locking the target cache path."""
+    if not IS_WINDOWS or not path:
+        return []
+
+    norm_path = os.path.normcase(os.path.abspath(path))
+    target_procs: set[str] = set()
+    for segment, procs in APP_PROCESS_LOCK_MAP.items():
+        if segment in norm_path:
+            target_procs.update(procs)
+
+    if not target_procs:
+        return []
+
+    found_locks: list[str] = []
+    try:
+        import subprocess
+        proc = subprocess.run(["tasklist", "/nh", "/fo", "csv"], capture_output=True, text=True, check=False)
+        running_names = {line.split(",")[0].strip('"').lower() for line in proc.stdout.splitlines() if line}
+        for tp in target_procs:
+            if tp.lower() in running_names:
+                found_locks.append(tp)
+    except Exception:
+        pass
+
+    return found_locks
+
+
+def _get_path_size_safe(path: str) -> int:
+    try:
+        if os.path.isfile(path) or os.path.islink(path):
+            return os.path.getsize(path)
+        elif os.path.isdir(path):
+            total = 0
+            for root, _, files in os.walk(path):
+                for f in files:
+                    try:
+                        fp = os.path.join(root, f)
+                        if not os.path.islink(fp):
+                            total += os.path.getsize(fp)
+                    except OSError:
+                        pass
+            return total
+    except OSError:
+        pass
+    return 0
+
+
+def execute_action_pipeline(
+    paths: list[str],
+    dry_run: bool = True,
+    confirm: bool = False,
+    progress_callback: Any | None = None,
+) -> dict[str, Any]:
+    """Execute unified action pipeline moving approved targets to Windows Recycle Bin with preflight guards."""
+    actions_log: list[dict[str, Any]] = []
+    freed_bytes = 0
+    total = len(paths)
+
+    for idx, p in enumerate(paths, 1):
+        if not isinstance(p, str) or not p.strip():
+            action = {
+                "id": str(idx),
+                "path": str(p) if p is not None else "",
+                "status": "REJECTED_INVALID_PATH",
+                "detail": "Path is empty or invalid string.",
+                "freed_bytes": 0,
+            }
+            actions_log.append(action)
+            if progress_callback:
+                progress_callback({"index": idx, "total": total, "action": action})
+            continue
+
+        clean_path = os.path.abspath(p.strip())
+
+        if is_system_protected_path(clean_path):
+            action = {
+                "id": str(idx),
+                "path": clean_path,
+                "status": "REJECTED_PROTECTED_PATH",
+                "detail": "Target path is protected by Windows system invariants.",
+                "freed_bytes": 0,
+            }
+            actions_log.append(action)
+            if progress_callback:
+                progress_callback({"index": idx, "total": total, "action": action})
+            continue
+
+        if not dry_run and not confirm:
+            action = {
+                "id": str(idx),
+                "path": clean_path,
+                "status": "REJECTED_NO_CONFIRMATION",
+                "detail": "Live execution requires explicit confirm=True confirmation.",
+                "freed_bytes": 0,
+            }
+            actions_log.append(action)
+            if progress_callback:
+                progress_callback({"index": idx, "total": total, "action": action})
+            continue
+
+        if not os.path.exists(clean_path):
+            action = {
+                "id": str(idx),
+                "path": clean_path,
+                "status": "SKIPPED_NOT_FOUND",
+                "detail": "Target path does not exist on disk.",
+                "freed_bytes": 0,
+            }
+            actions_log.append(action)
+            if progress_callback:
+                progress_callback({"index": idx, "total": total, "action": action})
+            continue
+
+        # Active process lock preflight check
+        locks = check_active_process_locks(clean_path)
+        if locks:
+            action = {
+                "id": str(idx),
+                "path": clean_path,
+                "status": "SKIPPED_ACTIVE_PROCESS",
+                "detail": f"Application actively running ({', '.join(locks)}). Close application to safely clean cache.",
+                "freed_bytes": 0,
+            }
+            actions_log.append(action)
+            if progress_callback:
+                progress_callback({"index": idx, "total": total, "action": action})
+            continue
+
+        size = _get_path_size_safe(clean_path)
+
+        if dry_run:
+            action = {
+                "id": str(idx),
+                "path": clean_path,
+                "status": "SIMULATED_RECYCLE",
+                "detail": "Dry run: path would be safely moved to Windows Recycle Bin.",
+                "freed_bytes": size,
+            }
+            freed_bytes += size
+            actions_log.append(action)
+            if progress_callback:
+                progress_callback({"index": idx, "total": total, "action": action})
+            continue
+
+        if not confirm:
+            action = {
+                "id": str(idx),
+                "path": clean_path,
+                "status": "REJECTED_NO_CONFIRMATION",
+                "detail": "Live execution requires explicit confirm=True confirmation.",
+                "freed_bytes": 0,
+            }
+            actions_log.append(action)
+            if progress_callback:
+                progress_callback({"index": idx, "total": total, "action": action})
+            continue
+
+        ok, msg = safe_recycle_path(clean_path)
+        if ok:
+            action = {
+                "id": str(idx),
+                "path": clean_path,
+                "status": "SUCCESS_RECYCLED",
+                "detail": msg,
+                "freed_bytes": size,
+            }
+            freed_bytes += size
+        else:
+            action = {
+                "id": str(idx),
+                "path": clean_path,
+                "status": "FAILED",
+                "detail": msg,
+                "freed_bytes": 0,
+            }
+        actions_log.append(action)
+        if progress_callback:
+            progress_callback({"index": idx, "total": total, "action": action})
+
+    return {
+        "success": True,
+        "dry_run": dry_run,
+        "total_actions": len(actions_log),
+        "total_freed_bytes": freed_bytes,
+        "timestamp": time.time(),
+        "actions": actions_log,
+    }
