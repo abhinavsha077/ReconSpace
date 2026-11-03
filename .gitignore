@@ -86,3 +86,5 @@ shareable.json
 shareable.html
 output/
 *.log
+.superpowers/
+

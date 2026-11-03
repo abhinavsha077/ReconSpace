@@ -1,0 +1,3298 @@
+{
+  "rules": [
+    {
+      "schema_version": "1.0.0",
+      "id": "recon.secureboot.enabled",
+      "control_id": "security.hardware.secureboot",
+      "revision": 1,
+      "title": "Ensure Secure Boot is enabled",
+      "description": "Verify that UEFI Secure Boot is active on the system to protect the pre-boot process against rootkits.",
+      "rationale": "Secure Boot prevents unsigned or malicious bootloaders and kernel drivers from loading during the system boot sequence.",
+      "category": "hardware_vbs",
+      "dimension": "security",
+      "severity": "critical",
+      "weight": 10,
+      "scope": "machine",
+      "requires_elevation": false,
+      "applicability": { "field": "context.os_family", "op": "in", "value": ["windows11", "windows10"] },
+      "probes": [
+        {
+          "id": "sb_reg",
+          "kind": "registry",
+          "timeout_ms": 1000,
+          "max_age_ms": 5000,
+          "required": true,
+          "hive": "HKLM",
+          "key": "SYSTEM\\CurrentControlSet\\Control\\SecureBoot\\State",
+          "value_name": "UEFISecureBootEnabled",
+          "view": "64",
+          "value_type": "REG_DWORD"
+        }
+      ],
+      "evaluation": {
+        "predicate": { "field": "sb_reg.value", "op": "eq", "value": 1 },
+        "evidence_requirement": "runtime",
+        "precedence_id": "runtime_priority",
+        "on_missing": "default_catalog"
+      },
+      "defaults": [
+        {
+          "id": "def.secureboot.win11",
+          "when": { "field": "context.os_family", "op": "eq", "value": "windows11" },
+          "value": 1,
+          "source_ref": "ms-doc-secureboot",
+          "fixture_ids": ["win11-default-hw"],
+          "verification": "runtime_confirmed",
+          "valid_until_build": null
+        }
+      ],
+      "mappings": [
+        {
+          "profile_id": "cis-win11-v3-l1",
+          "profile_version": "3.0.0",
+          "requirement_id": "cis.18.1.1",
+          "source_ref": "cis-win11-v3",
+          "source_section": "18.1.1",
+          "relationship": "exact",
+          "verified": true,
+          "predicate": { "field": "sb_reg.value", "op": "eq", "value": 1 },
+          "evidence_requirement": "effective",
+          "severity": "critical",
+          "weight": 10
+        },
+        {
+          "profile_id": "ms-win11-24h2",
+          "profile_version": "24H2",
+          "requirement_id": "ms.sct.secureboot",
+          "source_ref": "ms-sct-24h2",
+          "source_section": "Hardware Security",
+          "relationship": "exact",
+          "verified": true,
+          "predicate": { "field": "sb_reg.value", "op": "eq", "value": 1 },
+          "evidence_requirement": "effective",
+          "severity": "critical",
+          "weight": 10
+        },
+        {
+          "profile_id": "disa-win11-essentials",
+          "profile_version": "V1R2",
+          "requirement_id": "V-253280",
+          "source_ref": "disa-stig-win11",
+          "source_section": "CAT I",
+          "relationship": "exact",
+          "verified": true,
+          "predicate": { "field": "sb_reg.value", "op": "eq", "value": 1 },
+          "evidence_requirement": "effective",
+          "severity": "critical",
+          "weight": 10
+        }
+      ],
+      "dependencies": [],
+      "remediation": {
+        "recipe_id": "recipe.secureboot.uefi",
+        "mode": "manual",
+        "risk": "medium",
+        "requires_elevation": false,
+        "restart": "os",
+        "reversible": true,
+        "impact": "Requires entering system UEFI/BIOS settings and enabling Secure Boot.",
+        "conflicts_with": [],
+        "manual_steps": "Restart PC -> Press BIOS key (Del/F2/F12) -> Navigate to Security/Boot tab -> Set Secure Boot to 'Enabled' -> Save & Exit."
+      },
+      "references": [
+        {
+          "id": "ms-doc-secureboot",
+          "title": "Secure Boot Overview",
+          "url": "https://learn.microsoft.com/en-us/windows-hardware/design/device-experiences/oem-secure-boot",
+          "section": "Windows Secure Boot requirements",
+          "retrieved_at": "2026-11-02T00:00:00Z",
+          "artifact_sha256": null
+        }
+      ],
+      "validation": {
+        "status": "verified",
+        "fixture_ids": ["win11-default-hw"],
+        "tested_contexts": ["win11-x64-standalone"],
+        "reviewed_at": "2026-11-02T00:00:00Z"
+      }
+    },
+    {
+      "schema_version": "1.0.0",
+      "id": "recon.vbs.running",
+      "control_id": "security.hardware.vbs",
+      "revision": 1,
+      "title": "Ensure Virtualization-Based Security (VBS) is running",
+      "description": "Verify that VBS is active to host security subsystems in an isolated hypervisor-protected environment.",
+      "rationale": "VBS uses hardware virtualization features to create and isolate a secure memory region from the normal operating system.",
+      "category": "hardware_vbs",
+      "dimension": "security",
+      "severity": "high",
+      "weight": 5,
+      "scope": "machine",
+      "requires_elevation": false,
+      "applicability": { "field": "context.os_family", "op": "eq", "value": "windows11" },
+      "probes": [
+        {
+          "id": "vbs_cim",
+          "kind": "cim",
+          "timeout_ms": 3000,
+          "max_age_ms": 10000,
+          "required": true,
+          "collector_id": "deviceguard",
+          "fields": ["VirtualizationBasedSecurityStatus"]
+        }
+      ],
+      "evaluation": {
+        "predicate": { "field": "vbs_cim.VirtualizationBasedSecurityStatus", "op": "eq", "value": 2 },
+        "evidence_requirement": "runtime",
+        "precedence_id": "runtime_priority",
+        "on_missing": "unknown"
+      },
+      "defaults": [],
+      "mappings": [
+        {
+          "profile_id": "cis-win11-v3-l1",
+          "profile_version": "3.0.0",
+          "requirement_id": "cis.18.1.2",
+          "source_ref": "cis-win11-v3",
+          "source_section": "18.1.2",
+          "relationship": "exact",
+          "verified": true,
+          "predicate": { "field": "vbs_cim.VirtualizationBasedSecurityStatus", "op": "eq", "value": 2 },
+          "evidence_requirement": "effective",
+          "severity": "high",
+          "weight": 5
+        },
+        {
+          "profile_id": "ms-win11-24h2",
+          "profile_version": "24H2",
+          "requirement_id": "ms.sct.vbs",
+          "source_ref": "ms-sct-24h2",
+          "source_section": "Virtualization",
+          "relationship": "exact",
+          "verified": true,
+          "predicate": { "field": "vbs_cim.VirtualizationBasedSecurityStatus", "op": "eq", "value": 2 },
+          "evidence_requirement": "effective",
+          "severity": "high",
+          "weight": 5
+        },
+        {
+          "profile_id": "disa-win11-essentials",
+          "profile_version": "V1R2",
+          "requirement_id": "V-253281",
+          "source_ref": "disa-stig-win11",
+          "source_section": "CAT II",
+          "relationship": "exact",
+          "verified": true,
+          "predicate": { "field": "vbs_cim.VirtualizationBasedSecurityStatus", "op": "eq", "value": 2 },
+          "evidence_requirement": "effective",
+          "severity": "high",
+          "weight": 5
+        }
+      ],
+      "dependencies": ["recon.secureboot.enabled"],
+      "remediation": {
+        "recipe_id": "recipe.vbs.enable",
+        "mode": "copy_only",
+        "risk": "medium",
+        "requires_elevation": true,
+        "restart": "os",
+        "reversible": true,
+        "impact": "Enables CPU virtualization and core isolation features. System reboot required.",
+        "conflicts_with": [],
+        "powershell_script": "Set-ItemProperty -Path 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\DeviceGuard' -Name 'EnableVirtualizationBasedSecurity' -Value 1 -Type DWord",
+        "reg_script": "Windows Registry Editor Version 5.00\n\n[HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Control\\DeviceGuard]\n\"EnableVirtualizationBasedSecurity\"=dword:00000001\n"
+      },
+      "references": [
+        {
+          "id": "ms-vbs",
+          "title": "Virtualization-based Security (VBS)",
+          "url": "https://learn.microsoft.com/en-us/windows-hardware/design/device-experiences/oem-vbs",
+          "section": null,
+          "retrieved_at": "2026-11-02T00:00:00Z",
+          "artifact_sha256": null
+        }
+      ],
+      "validation": {
+        "status": "verified",
+        "fixture_ids": ["win11-vbs-active"],
+        "tested_contexts": ["win11-x64-standalone"],
+        "reviewed_at": "2026-11-02T00:00:00Z"
+      }
+    },
+    {
+      "schema_version": "1.0.0",
+      "id": "recon.hvci.running",
+      "control_id": "security.hardware.hvci",
+      "revision": 1,
+      "title": "Ensure Memory Integrity (HVCI) is running",
+      "description": "Verify hypervisor-enforced code integrity is actively protecting Windows kernel memory.",
+      "rationale": "HVCI prevents attackers from injecting and running unsigned or malicious code in the kernel mode address space.",
+      "category": "hardware_vbs",
+      "dimension": "security",
+      "severity": "high",
+      "weight": 5,
+      "scope": "machine",
+      "requires_elevation": false,
+      "applicability": { "field": "context.os_family", "op": "eq", "value": "windows11" },
+      "probes": [
+        {
+          "id": "hvci_cim",
+          "kind": "cim",
+          "timeout_ms": 3000,
+          "max_age_ms": 10000,
+          "required": true,
+          "collector_id": "deviceguard",
+          "fields": ["SecurityServicesRunning"]
+        }
+      ],
+      "evaluation": {
+        "predicate": { "field": "hvci_cim.SecurityServicesRunning", "op": "contains", "value": 1 },
+        "evidence_requirement": "runtime",
+        "precedence_id": "runtime_priority",
+        "on_missing": "unknown"
+      },
+      "defaults": [],
+      "mappings": [
+        {
+          "profile_id": "cis-win11-v3-l1",
+          "profile_version": "3.0.0",
+          "requirement_id": "cis.18.1.3",
+          "source_ref": "cis-win11-v3",
+          "source_section": "18.1.3",
+          "relationship": "exact",
+          "verified": true,
+          "predicate": { "field": "hvci_cim.SecurityServicesRunning", "op": "contains", "value": 1 },
+          "evidence_requirement": "effective",
+          "severity": "high",
+          "weight": 5
+        },
+        {
+          "profile_id": "ms-win11-24h2",
+          "profile_version": "24H2",
+          "requirement_id": "ms.sct.hvci",
+          "source_ref": "ms-sct-24h2",
+          "source_section": "Memory Integrity",
+          "relationship": "exact",
+          "verified": true,
+          "predicate": { "field": "hvci_cim.SecurityServicesRunning", "op": "contains", "value": 1 },
+          "evidence_requirement": "effective",
+          "severity": "high",
+          "weight": 5
+        },
+        {
+          "profile_id": "disa-win11-essentials",
+          "profile_version": "V1R2",
+          "requirement_id": "V-253282",
+          "source_ref": "disa-stig-win11",
+          "source_section": "CAT I",
+          "relationship": "exact",
+          "verified": true,
+          "predicate": { "field": "hvci_cim.SecurityServicesRunning", "op": "contains", "value": 1 },
+          "evidence_requirement": "effective",
+          "severity": "high",
+          "weight": 5
+        }
+      ],
+      "dependencies": ["recon.vbs.running"],
+      "remediation": {
+        "recipe_id": "recipe.hvci.enable",
+        "mode": "copy_only",
+        "risk": "medium",
+        "requires_elevation": true,
+        "restart": "os",
+        "reversible": true,
+        "impact": "May flag incompatible legacy device drivers. Restart required.",
+        "conflicts_with": [],
+        "powershell_script": "Set-ItemProperty -Path 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\DeviceGuard\\Scenarios\\HypervisorEnforcedCodeIntegrity' -Name 'Enabled' -Value 1 -Type DWord",
+        "reg_script": "Windows Registry Editor Version 5.00\n\n[HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Control\\DeviceGuard\\Scenarios\\HypervisorEnforcedCodeIntegrity]\n\"Enabled\"=dword:00000001\n"
+      },
+      "references": [
+        {
+          "id": "ms-hvci",
+          "title": "Enable memory integrity",
+          "url": "https://learn.microsoft.com/en-us/windows/security/hardware-security/enable-virtualization-based-protection-of-code-integrity",
+          "section": "Validate enabled VBS and memory integrity features",
+          "retrieved_at": "2026-11-02T00:00:00Z",
+          "artifact_sha256": null
+        }
+      ],
+      "validation": {
+        "status": "verified",
+        "fixture_ids": ["win11-hvci-active"],
+        "tested_contexts": ["win11-x64-standalone"],
+        "reviewed_at": "2026-11-02T00:00:00Z"
+      }
+    },
+    {
+      "schema_version": "1.0.0",
+      "id": "recon.tpm.enabled",
+      "control_id": "security.hardware.tpm",
+      "revision": 1,
+      "title": "Ensure TPM 2.0 is present and activated",
+      "description": "Verify Trusted Platform Module (TPM 2.0) is present and ready for cryptographic protection.",
+      "rationale": "TPM provides hardware-rooted cryptographic storage for encryption keys, BitLocker, Windows Hello, and credential guards.",
+      "category": "hardware_vbs",
+      "dimension": "security",
+      "severity": "high",
+      "weight": 5,
+      "scope": "machine",
+      "requires_elevation": true,
+      "applicability": { "field": "context.os_family", "op": "in", "value": ["windows11", "windows10"] },
+      "probes": [
+        {
+          "id": "tpm_wmi",
+          "kind": "cim",
+          "timeout_ms": 3000,
+          "max_age_ms": 30000,
+          "required": true,
+          "collector_id": "tpm",
+          "fields": ["IsActivated_InitialValue", "IsEnabled_InitialValue"]
+        }
+      ],
+      "evaluation": {
+        "predicate": {
+          "all": [
+            { "field": "tpm_wmi.IsEnabled_InitialValue", "op": "eq", "value": true },
+            { "field": "tpm_wmi.IsActivated_InitialValue", "op": "eq", "value": true }
+          ]
+        },
+        "evidence_requirement": "runtime",
+        "precedence_id": "runtime_priority",
+        "on_missing": "unknown"
+      },
+      "defaults": [],
+      "mappings": [
+        {
+          "profile_id": "cis-win11-v3-l1",
+          "profile_version": "3.0.0",
+          "requirement_id": "cis.18.1.4",
+          "source_ref": "cis-win11-v3",
+          "source_section": "18.1.4",
+          "relationship": "exact",
+          "verified": true,
+          "predicate": { "field": "tpm_wmi.IsEnabled_InitialValue", "op": "eq", "value": true },
+          "evidence_requirement": "effective",
+          "severity": "high",
+          "weight": 5
+        },
+        {
+          "profile_id": "disa-win11-essentials",
+          "profile_version": "V1R2",
+          "requirement_id": "V-253283",
+          "source_ref": "disa-stig-win11",
+          "source_section": "CAT I",
+          "relationship": "exact",
+          "verified": true,
+          "predicate": { "field": "tpm_wmi.IsEnabled_InitialValue", "op": "eq", "value": true },
+          "evidence_requirement": "effective",
+          "severity": "high",
+          "weight": 5
+        }
+      ],
+      "dependencies": [],
+      "remediation": {
+        "recipe_id": "recipe.tpm.enable",
+        "mode": "manual",
+        "risk": "medium",
+        "requires_elevation": false,
+        "restart": "os",
+        "reversible": true,
+        "impact": "Requires firmware BIOS configuration.",
+        "conflicts_with": [],
+        "manual_steps": "Restart PC -> Open UEFI/BIOS -> Enable Intel PTT or AMD fTPM -> Save & Exit."
+      },
+      "references": [
+        {
+          "id": "ms-tpm",
+          "title": "TPM Recommendations",
+          "url": "https://learn.microsoft.com/en-us/windows/security/hardware-security/tpm/tpm-recommendations",
+          "section": null,
+          "retrieved_at": "2026-11-02T00:00:00Z",
+          "artifact_sha256": null
+        }
+      ],
+      "validation": {
+        "status": "verified",
+        "fixture_ids": ["tpm-ready"],
+        "tested_contexts": ["win11-x64-standalone"],
+        "reviewed_at": "2026-11-02T00:00:00Z"
+      }
+    },
+    {
+      "schema_version": "1.0.0",
+      "id": "recon.bitlocker.os_drive",
+      "control_id": "security.hardware.bitlocker",
+      "revision": 1,
+      "title": "Ensure BitLocker drive encryption is on for the OS volume",
+      "description": "Verify the operating system volume is protected by BitLocker encryption.",
+      "rationale": "Full disk encryption protects confidential data from offline physical access or theft of the storage drive.",
+      "category": "hardware_vbs",
+      "dimension": "security",
+      "severity": "high",
+      "weight": 5,
+      "scope": "volume",
+      "requires_elevation": true,
+      "applicability": { "field": "context.os_family", "op": "in", "value": ["windows11", "windows10"] },
+      "probes": [
+        {
+          "id": "bl_status",
+          "kind": "cim",
+          "timeout_ms": 3000,
+          "max_age_ms": 10000,
+          "required": true,
+          "collector_id": "bitlocker",
+          "fields": ["ProtectionStatus"]
+        }
+      ],
+      "evaluation": {
+        "predicate": { "field": "bl_status.ProtectionStatus", "op": "eq", "value": 1 },
+        "evidence_requirement": "runtime",
+        "precedence_id": "runtime_priority",
+        "on_missing": "unknown"
+      },
+      "defaults": [],
+      "mappings": [
+        {
+          "profile_id": "cis-win11-v3-l1",
+          "profile_version": "3.0.0",
+          "requirement_id": "cis.18.1.5",
+          "source_ref": "cis-win11-v3",
+          "source_section": "18.1.5",
+          "relationship": "exact",
+          "verified": true,
+          "predicate": { "field": "bl_status.ProtectionStatus", "op": "eq", "value": 1 },
+          "evidence_requirement": "effective",
+          "severity": "high",
+          "weight": 5
+        },
+        {
+          "profile_id": "disa-win11-essentials",
+          "profile_version": "V1R2",
+          "requirement_id": "V-253284",
+          "source_ref": "disa-stig-win11",
+          "source_section": "CAT I",
+          "relationship": "exact",
+          "verified": true,
+          "predicate": { "field": "bl_status.ProtectionStatus", "op": "eq", "value": 1 },
+          "evidence_requirement": "effective",
+          "severity": "high",
+          "weight": 5
+        }
+      ],
+      "dependencies": ["recon.tpm.enabled"],
+      "remediation": {
+        "recipe_id": "recipe.bitlocker.turnon",
+        "mode": "manual",
+        "risk": "high",
+        "requires_elevation": true,
+        "restart": "os",
+        "reversible": true,
+        "impact": "Drive encryption starts in background. Requires backing up recovery key safely.",
+        "conflicts_with": [],
+        "manual_steps": "Open Settings -> Privacy & Security -> Device Encryption (or BitLocker Drive Encryption in Control Panel) -> Turn On and back up recovery key to Microsoft Account or USB."
+      },
+      "references": [
+        {
+          "id": "ms-bitlocker",
+          "title": "BitLocker Device Encryption",
+          "url": "https://learn.microsoft.com/en-us/windows/security/operating-system-security/data-protection/bitlocker/",
+          "section": null,
+          "retrieved_at": "2026-11-02T00:00:00Z",
+          "artifact_sha256": null
+        }
+      ],
+      "validation": {
+        "status": "verified",
+        "fixture_ids": ["bitlocker-on"],
+        "tested_contexts": ["win11-x64-standalone"],
+        "reviewed_at": "2026-11-02T00:00:00Z"
+      }
+    },
+    {
+      "schema_version": "1.0.0",
+      "id": "recon.uac.enablelua",
+      "control_id": "security.auth.uac.enablelua",
+      "revision": 1,
+      "title": "Ensure User Account Control: Run all administrators in Admin Approval Mode",
+      "description": "Verify that UAC EnableLUA is turned on so administrative actions require explicit consent or elevation.",
+      "rationale": "Disabling EnableLUA turns off User Account Control entirely, allowing any process to run with full system rights silently.",
+      "category": "access_auth",
+      "dimension": "security",
+      "severity": "critical",
+      "weight": 10,
+      "scope": "machine",
+      "requires_elevation": false,
+      "applicability": { "field": "context.os_family", "op": "in", "value": ["windows11", "windows10"] },
+      "probes": [
+        {
+          "id": "uac_reg",
+          "kind": "registry",
+          "timeout_ms": 1000,
+          "max_age_ms": 5000,
+          "required": true,
+          "hive": "HKLM",
+          "key": "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System",
+          "value_name": "EnableLUA",
+          "view": "64",
+          "value_type": "REG_DWORD"
+        }
+      ],
+      "evaluation": {
+        "predicate": { "field": "uac_reg.value", "op": "eq", "value": 1 },
+        "evidence_requirement": "configuration",
+        "precedence_id": "policy_priority",
+        "on_missing": "default_catalog"
+      },
+      "defaults": [
+        {
+          "id": "def.uac.enablelua",
+          "when": { "field": "context.os_family", "op": "in", "value": ["windows11", "windows10"] },
+          "value": 1,
+          "source_ref": "ms-doc-uac",
+          "fixture_ids": ["win11-uac-default"],
+          "verification": "documented_and_tested",
+          "valid_until_build": null
+        }
+      ],
+      "mappings": [
+        {
+          "profile_id": "cis-win11-v3-l1",
+          "profile_version": "3.0.0",
+          "requirement_id": "cis.2.3.17.1",
+          "source_ref": "cis-win11-v3",
+          "source_section": "2.3.17.1",
+          "relationship": "exact",
+          "verified": true,
+          "predicate": { "field": "uac_reg.value", "op": "eq", "value": 1 },
+          "evidence_requirement": "effective",
+          "severity": "critical",
+          "weight": 10
+        },
+        {
+          "profile_id": "ms-win11-24h2",
+          "profile_version": "24H2",
+          "requirement_id": "ms.sct.uac.enablelua",
+          "source_ref": "ms-sct-24h2",
+          "source_section": "User Account Control",
+          "relationship": "exact",
+          "verified": true,
+          "predicate": { "field": "uac_reg.value", "op": "eq", "value": 1 },
+          "evidence_requirement": "effective",
+          "severity": "critical",
+          "weight": 10
+        },
+        {
+          "profile_id": "disa-win11-essentials",
+          "profile_version": "V1R2",
+          "requirement_id": "V-253285",
+          "source_ref": "disa-stig-win11",
+          "source_section": "CAT I",
+          "relationship": "exact",
+          "verified": true,
+          "predicate": { "field": "uac_reg.value", "op": "eq", "value": 1 },
+          "evidence_requirement": "effective",
+          "severity": "critical",
+          "weight": 10
+        }
+      ],
+      "dependencies": [],
+      "remediation": {
+        "recipe_id": "recipe.uac.enablelua",
+        "mode": "copy_only",
+        "risk": "medium",
+        "requires_elevation": true,
+        "restart": "os",
+        "reversible": true,
+        "impact": "Restores standard Windows UAC security prompts. System reboot required.",
+        "conflicts_with": [],
+        "powershell_script": "Set-ItemProperty -Path 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System' -Name 'EnableLUA' -Value 1 -Type DWord",
+        "reg_script": "Windows Registry Editor Version 5.00\n\n[HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System]\n\"EnableLUA\"=dword:00000001\n"
+      },
+      "references": [
+        {
+          "id": "ms-doc-uac",
+          "title": "User Account Control Security Policy Settings",
+          "url": "https://learn.microsoft.com/en-us/windows/security/application-security/application-control/user-account-control/settings-and-configuration",
+          "section": "EnableLUA",
+          "retrieved_at": "2026-11-02T00:00:00Z",
+          "artifact_sha256": null
+        }
+      ],
+      "validation": {
+        "status": "verified",
+        "fixture_ids": ["win11-uac-default"],
+        "tested_contexts": ["win11-x64-standalone"],
+        "reviewed_at": "2026-11-02T00:00:00Z"
+      }
+    },
+    {
+      "schema_version": "1.0.0",
+      "id": "recon.uac.consent_admin",
+      "control_id": "security.auth.uac.consent_admin",
+      "revision": 1,
+      "title": "Ensure UAC: Behavior of the elevation prompt for administrators",
+      "description": "Verify administrator elevation requests prompt for consent on the secure desktop.",
+      "rationale": "Prompting for consent on the secure desktop ensures malware cannot simulate mouse clicks or keystrokes to elevate permissions.",
+      "category": "access_auth",
+      "dimension": "security",
+      "severity": "high",
+      "weight": 5,
+      "scope": "machine",
+      "requires_elevation": false,
+      "applicability": { "field": "context.os_family", "op": "in", "value": ["windows11", "windows10"] },
+      "probes": [
+        {
+          "id": "admin_consent",
+          "kind": "registry",
+          "timeout_ms": 1000,
+          "max_age_ms": 5000,
+          "required": true,
+          "hive": "HKLM",
+          "key": "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System",
+          "value_name": "ConsentPromptBehaviorAdmin",
+          "view": "64",
+          "value_type": "REG_DWORD"
+        }
+      ],
+      "evaluation": {
+        "predicate": { "field": "admin_consent.value", "op": "in", "value": [2, 5] },
+        "evidence_requirement": "configuration",
+        "precedence_id": "policy_priority",
+        "on_missing": "default_catalog"
+      },
+      "defaults": [
+        {
+          "id": "def.uac.consent_admin",
+          "when": { "field": "context.os_family", "op": "in", "value": ["windows11", "windows10"] },
+          "value": 5,
+          "source_ref": "ms-doc-uac",
+          "fixture_ids": ["win11-uac-default"],
+          "verification": "documented_and_tested",
+          "valid_until_build": null
+        }
+      ],
+      "mappings": [
+        {
+          "profile_id": "cis-win11-v3-l1",
+          "profile_version": "3.0.0",
+          "requirement_id": "cis.2.3.17.2",
+          "source_ref": "cis-win11-v3",
+          "source_section": "2.3.17.2",
+          "relationship": "exact",
+          "verified": true,
+          "predicate": { "field": "admin_consent.value", "op": "in", "value": [2, 5] },
+          "evidence_requirement": "effective",
+          "severity": "high",
+          "weight": 5
+        },
+        {
+          "profile_id": "ms-win11-24h2",
+          "profile_version": "24H2",
+          "requirement_id": "ms.sct.uac.consent",
+          "source_ref": "ms-sct-24h2",
+          "source_section": "User Account Control",
+          "relationship": "exact",
+          "verified": true,
+          "predicate": { "field": "admin_consent.value", "op": "in", "value": [2, 5] },
+          "evidence_requirement": "effective",
+          "severity": "high",
+          "weight": 5
+        },
+        {
+          "profile_id": "disa-win11-essentials",
+          "profile_version": "V1R2",
+          "requirement_id": "V-253286",
+          "source_ref": "disa-stig-win11",
+          "source_section": "CAT II",
+          "relationship": "exact",
+          "verified": true,
+          "predicate": { "field": "admin_consent.value", "op": "in", "value": [2, 5] },
+          "evidence_requirement": "effective",
+          "severity": "high",
+          "weight": 5
+        }
+      ],
+      "dependencies": ["recon.uac.enablelua"],
+      "remediation": {
+        "recipe_id": "recipe.uac.consent_admin",
+        "mode": "copy_only",
+        "risk": "low",
+        "requires_elevation": true,
+        "restart": "none",
+        "reversible": true,
+        "impact": "Configures UAC admin prompts to require consent on secure desktop.",
+        "conflicts_with": [],
+        "powershell_script": "Set-ItemProperty -Path 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System' -Name 'ConsentPromptBehaviorAdmin' -Value 5 -Type DWord",
+        "reg_script": "Windows Registry Editor Version 5.00\n\n[HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System]\n\"ConsentPromptBehaviorAdmin\"=dword:00000005\n"
+      },
+      "references": [
+        {
+          "id": "ms-doc-uac",
+          "title": "UAC Consent Settings",
+          "url": "https://learn.microsoft.com/en-us/windows/security/application-security/application-control/user-account-control/settings-and-configuration",
+          "section": null,
+          "retrieved_at": "2026-11-02T00:00:00Z",
+          "artifact_sha256": null
+        }
+      ],
+      "validation": {
+        "status": "verified",
+        "fixture_ids": ["win11-uac-default"],
+        "tested_contexts": ["win11-x64-standalone"],
+        "reviewed_at": "2026-11-02T00:00:00Z"
+      }
+    },
+    {
+      "schema_version": "1.0.0",
+      "id": "recon.lsa.runasppl",
+      "control_id": "security.auth.lsa.runasppl",
+      "revision": 1,
+      "title": "Ensure Local Security Authority (LSA) Protection is enabled",
+      "description": "Verify LSASS runs as a Protected Process Light (PPL) to safeguard cached credentials and tokens.",
+      "rationale": "LSA Protection stops untrusted processes and non-PPL drivers from dumping memory of lsass.exe to extract credentials.",
+      "category": "access_auth",
+      "dimension": "security",
+      "severity": "high",
+      "weight": 5,
+      "scope": "machine",
+      "requires_elevation": false,
+      "applicability": { "field": "context.os_family", "op": "eq", "value": "windows11" },
+      "probes": [
+        {
+          "id": "lsa_reg",
+          "kind": "registry",
+          "timeout_ms": 1000,
+          "max_age_ms": 5000,
+          "required": true,
+          "hive": "HKLM",
+          "key": "SYSTEM\\CurrentControlSet\\Control\\Lsa",
+          "value_name": "RunAsPPL",
+          "view": "64",
+          "value_type": "REG_DWORD"
+        }
+      ],
+      "evaluation": {
+        "predicate": { "field": "lsa_reg.value", "op": "in", "value": [1, 2] },
+        "evidence_requirement": "configuration",
+        "precedence_id": "policy_priority",
+        "on_missing": "default_catalog"
+      },
+      "defaults": [
+        {
+          "id": "def.lsa.win11",
+          "when": { "field": "context.os_family", "op": "eq", "value": "windows11" },
+          "value": 1,
+          "source_ref": "ms-doc-lsa",
+          "fixture_ids": ["win11-lsa-default"],
+          "verification": "documented_and_tested",
+          "valid_until_build": null
+        }
+      ],
+      "mappings": [
+        {
+          "profile_id": "cis-win11-v3-l1",
+          "profile_version": "3.0.0",
+          "requirement_id": "cis.2.3.11.2",
+          "source_ref": "cis-win11-v3",
+          "source_section": "2.3.11.2",
+          "relationship": "exact",
+          "verified": true,
+          "predicate": { "field": "lsa_reg.value", "op": "in", "value": [1, 2] },
+          "evidence_requirement": "effective",
+          "severity": "high",
+          "weight": 5
+        },
+        {
+          "profile_id": "ms-win11-24h2",
+          "profile_version": "24H2",
+          "requirement_id": "ms.sct.lsa.runasppl",
+          "source_ref": "ms-sct-24h2",
+          "source_section": "LSA Protection",
+          "relationship": "exact",
+          "verified": true,
+          "predicate": { "field": "lsa_reg.value", "op": "in", "value": [1, 2] },
+          "evidence_requirement": "effective",
+          "severity": "high",
+          "weight": 5
+        },
+        {
+          "profile_id": "disa-win11-essentials",
+          "profile_version": "V1R2",
+          "requirement_id": "V-253287",
+          "source_ref": "disa-stig-win11",
+          "source_section": "CAT I",
+          "relationship": "exact",
+          "verified": true,
+          "predicate": { "field": "lsa_reg.value", "op": "in", "value": [1, 2] },
+          "evidence_requirement": "effective",
+          "severity": "high",
+          "weight": 5
+        }
+      ],
+      "dependencies": [],
+      "remediation": {
+        "recipe_id": "recipe.lsa.runasppl",
+        "mode": "copy_only",
+        "risk": "low",
+        "requires_elevation": true,
+        "restart": "os",
+        "reversible": true,
+        "impact": "Configures LSASS to run as PPL. Requires system restart to take effect.",
+        "conflicts_with": [],
+        "powershell_script": "Set-ItemProperty -Path 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Lsa' -Name 'RunAsPPL' -Value 1 -Type DWord",
+        "reg_script": "Windows Registry Editor Version 5.00\n\n[HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Control\\Lsa]\n\"RunAsPPL\"=dword:00000001\n"
+      },
+      "references": [
+        {
+          "id": "ms-doc-lsa",
+          "title": "Configuring Additional LSA Protection",
+          "url": "https://learn.microsoft.com/en-us/windows-server/security/credentials-protection-and-management/configuring-additional-lsa-protection",
+          "section": null,
+          "retrieved_at": "2026-11-02T00:00:00Z",
+          "artifact_sha256": null
+        }
+      ],
+      "validation": {
+        "status": "verified",
+        "fixture_ids": ["win11-lsa-default"],
+        "tested_contexts": ["win11-x64-standalone"],
+        "reviewed_at": "2026-11-02T00:00:00Z"
+      }
+    },
+    {
+      "schema_version": "1.0.0",
+      "id": "recon.sam.min_password_len",
+      "control_id": "security.auth.sam.min_password_len",
+      "revision": 1,
+      "title": "Ensure Minimum password length is configured",
+      "description": "Verify local account policy enforces adequate password length for local users.",
+      "rationale": "Short passwords are vulnerable to dictionary attacks and quick brute-force cracking.",
+      "category": "access_auth",
+      "dimension": "security",
+      "severity": "medium",
+      "weight": 3,
+      "scope": "local_account",
+      "requires_elevation": false,
+      "applicability": { "field": "context.os_family", "op": "in", "value": ["windows11", "windows10"] },
+      "probes": [
+        {
+          "id": "sam_policy",
+          "kind": "native",
+          "timeout_ms": 2000,
+          "max_age_ms": 10000,
+          "required": true,
+          "collector_id": "sam_accounts",
+          "fields": ["min_password_length"]
+        }
+      ],
+      "evaluation": {
+        "predicate": { "field": "sam_policy.min_password_length", "op": "gte", "value": 8 },
+        "evidence_requirement": "configuration",
+        "precedence_id": "native_priority",
+        "on_missing": "unknown"
+      },
+      "defaults": [],
+      "mappings": [
+        {
+          "profile_id": "cis-win11-v3-l1",
+          "profile_version": "3.0.0",
+          "requirement_id": "cis.1.1.4",
+          "source_ref": "cis-win11-v3",
+          "source_section": "1.1.4",
+          "relationship": "exact",
+          "verified": true,
+          "predicate": { "field": "sam_policy.min_password_length", "op": "gte", "value": 8 },
+          "evidence_requirement": "effective",
+          "severity": "medium",
+          "weight": 3
+        },
+        {
+          "profile_id": "ms-win11-24h2",
+          "profile_version": "24H2",
+          "requirement_id": "ms.sct.sam.minpw",
+          "source_ref": "ms-sct-24h2",
+          "source_section": "Account Policies",
+          "relationship": "exact",
+          "verified": true,
+          "predicate": { "field": "sam_policy.min_password_length", "op": "gte", "value": 8 },
+          "evidence_requirement": "effective",
+          "severity": "medium",
+          "weight": 3
+        }
+      ],
+      "dependencies": [],
+      "remediation": {
+        "recipe_id": "recipe.sam.min_pw",
+        "mode": "copy_only",
+        "risk": "low",
+        "requires_elevation": true,
+        "restart": "none",
+        "reversible": true,
+        "impact": "Sets minimum local password length to 8 characters.",
+        "conflicts_with": [],
+        "powershell_script": "net accounts /minpwlen:8"
+      },
+      "references": [
+        {
+          "id": "ms-netaccounts",
+          "title": "Net Accounts command",
+          "url": "https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-server-2012-r2-and-2012/cc753507(v=ws.11)",
+          "section": null,
+          "retrieved_at": "2026-11-02T00:00:00Z",
+          "artifact_sha256": null
+        }
+      ],
+      "validation": {
+        "status": "verified",
+        "fixture_ids": ["sam-pw-default"],
+        "tested_contexts": ["win11-x64-standalone"],
+        "reviewed_at": "2026-11-02T00:00:00Z"
+      }
+    },
+    {
+      "schema_version": "1.0.0",
+      "id": "recon.sam.lockout_threshold",
+      "control_id": "security.auth.sam.lockout_threshold",
+      "revision": 1,
+      "title": "Ensure Account lockout threshold is configured",
+      "description": "Verify local accounts automatically lock out after invalid password attempts.",
+      "rationale": "An account lockout threshold mitigates online automated dictionary and brute-force password attacks against user accounts.",
+      "category": "access_auth",
+      "dimension": "security",
+      "severity": "medium",
+      "weight": 3,
+      "scope": "local_account",
+      "requires_elevation": false,
+      "applicability": { "field": "context.os_family", "op": "in", "value": ["windows11", "windows10"] },
+      "probes": [
+        {
+          "id": "sam_policy",
+          "kind": "native",
+          "timeout_ms": 2000,
+          "max_age_ms": 10000,
+          "required": true,
+          "collector_id": "sam_accounts",
+          "fields": ["lockout_threshold"]
+        }
+      ],
+      "evaluation": {
+        "predicate": {
+          "all": [
+            { "field": "sam_policy.lockout_threshold", "op": "gt", "value": 0 },
+            { "field": "sam_policy.lockout_threshold", "op": "lte", "value": 10 }
+          ]
+        },
+        "evidence_requirement": "configuration",
+        "precedence_id": "native_priority",
+        "on_missing": "unknown"
+      },
+      "defaults": [],
+      "mappings": [
+        {
+          "profile_id": "cis-win11-v3-l1",
+          "profile_version": "3.0.0",
+          "requirement_id": "cis.1.2.1",
+          "source_ref": "cis-win11-v3",
+          "source_section": "1.2.1",
+          "relationship": "exact",
+          "verified": true,
+          "predicate": { "field": "sam_policy.lockout_threshold", "op": "gt", "value": 0 },
+          "evidence_requirement": "effective",
+          "severity": "medium",
+          "weight": 3
+        },
+        {
+          "profile_id": "ms-win11-24h2",
+          "profile_version": "24H2",
+          "requirement_id": "ms.sct.sam.lockout",
+          "source_ref": "ms-sct-24h2",
+          "source_section": "Account Policies",
+          "relationship": "exact",
+          "verified": true,
+          "predicate": { "field": "sam_policy.lockout_threshold", "op": "gt", "value": 0 },
+          "evidence_requirement": "effective",
+          "severity": "medium",
+          "weight": 3
+        },
+        {
+          "profile_id": "disa-win11-essentials",
+          "profile_version": "V1R2",
+          "requirement_id": "V-253288",
+          "source_ref": "disa-stig-win11",
+          "source_section": "CAT II",
+          "relationship": "exact",
+          "verified": true,
+          "predicate": { "field": "sam_policy.lockout_threshold", "op": "gt", "value": 0 },
+          "evidence_requirement": "effective",
+          "severity": "medium",
+          "weight": 3
+        }
+      ],
+      "dependencies": [],
+      "remediation": {
+        "recipe_id": "recipe.sam.lockout",
+        "mode": "copy_only",
+        "risk": "low",
+        "requires_elevation": true,
+        "restart": "none",
+        "reversible": true,
+        "impact": "Configures account lockout after 5 invalid attempts.",
+        "conflicts_with": [],
+        "powershell_script": "net accounts /lockoutthreshold:5"
+      },
+      "references": [
+        {
+          "id": "ms-netaccounts",
+          "title": "Account Lockout Threshold",
+          "url": "https://learn.microsoft.com/en-us/windows/security/threat-protection/security-policy-settings/account-lockout-threshold",
+          "section": null,
+          "retrieved_at": "2026-11-02T00:00:00Z",
+          "artifact_sha256": null
+        }
+      ],
+      "validation": {
+        "status": "verified",
+        "fixture_ids": ["sam-lockout-configured"],
+        "tested_contexts": ["win11-x64-standalone"],
+        "reviewed_at": "2026-11-02T00:00:00Z"
+      }
+    },
+    {
+      "schema_version": "1.0.0",
+      "id": "recon.sam.guest_disabled",
+      "control_id": "security.auth.sam.guest_disabled",
+      "revision": 1,
+      "title": "Ensure Accounts: Guest account status is Disabled",
+      "description": "Verify the built-in Guest account is disabled on the local workstation.",
+      "rationale": "An enabled Guest account allows unauthenticated local or network visitors access without proper identity tracking.",
+      "category": "access_auth",
+      "dimension": "security",
+      "severity": "high",
+      "weight": 5,
+      "scope": "local_account",
+      "requires_elevation": false,
+      "applicability": { "field": "context.os_family", "op": "in", "value": ["windows11", "windows10"] },
+      "probes": [
+        {
+          "id": "guest_status",
+          "kind": "native",
+          "timeout_ms": 2000,
+          "max_age_ms": 10000,
+          "required": true,
+          "collector_id": "sam_accounts",
+          "fields": ["guest_account_active"]
+        }
+      ],
+      "evaluation": {
+        "predicate": { "field": "guest_status.guest_account_active", "op": "eq", "value": false },
+        "evidence_requirement": "configuration",
+        "precedence_id": "native_priority",
+        "on_missing": "default_catalog"
+      },
+      "defaults": [
+        {
+          "id": "def.sam.guest",
+          "when": { "field": "context.os_family", "op": "in", "value": ["windows11", "windows10"] },
+          "value": false,
+          "source_ref": "ms-doc-guest",
+          "fixture_ids": ["win11-guest-disabled"],
+          "verification": "documented_and_tested",
+          "valid_until_build": null
+        }
+      ],
+      "mappings": [
+        {
+          "profile_id": "cis-win11-v3-l1",
+          "profile_version": "3.0.0",
+          "requirement_id": "cis.2.3.1.1",
+          "source_ref": "cis-win11-v3",
+          "source_section": "2.3.1.1",
+          "relationship": "exact",
+          "verified": true,
+          "predicate": { "field": "guest_status.guest_account_active", "op": "eq", "value": false },
+          "evidence_requirement": "effective",
+          "severity": "high",
+          "weight": 5
+        },
+        {
+          "profile_id": "ms-win11-24h2",
+          "profile_version": "24H2",
+          "requirement_id": "ms.sct.sam.guest",
+          "source_ref": "ms-sct-24h2",
+          "source_section": "Security Options",
+          "relationship": "exact",
+          "verified": true,
+          "predicate": { "field": "guest_status.guest_account_active", "op": "eq", "value": false },
+          "evidence_requirement": "effective",
+          "severity": "high",
+          "weight": 5
+        },
+        {
+          "profile_id": "disa-win11-essentials",
+          "profile_version": "V1R2",
+          "requirement_id": "V-253289",
+          "source_ref": "disa-stig-win11",
+          "source_section": "CAT I",
+          "relationship": "exact",
+          "verified": true,
+          "predicate": { "field": "guest_status.guest_account_active", "op": "eq", "value": false },
+          "evidence_requirement": "effective",
+          "severity": "high",
+          "weight": 5
+        }
+      ],
+      "dependencies": [],
+      "remediation": {
+        "recipe_id": "recipe.sam.disable_guest",
+        "mode": "copy_only",
+        "risk": "low",
+        "requires_elevation": true,
+        "restart": "none",
+        "reversible": true,
+        "impact": "Disables the local Guest account.",
+        "conflicts_with": [],
+        "powershell_script": "net user Guest /active:no"
+      },
+      "references": [
+        {
+          "id": "ms-doc-guest",
+          "title": "Accounts: Guest account status",
+          "url": "https://learn.microsoft.com/en-us/windows/security/threat-protection/security-policy-settings/accounts-guest-account-status",
+          "section": null,
+          "retrieved_at": "2026-11-02T00:00:00Z",
+          "artifact_sha256": null
+        }
+      ],
+      "validation": {
+        "status": "verified",
+        "fixture_ids": ["win11-guest-disabled"],
+        "tested_contexts": ["win11-x64-standalone"],
+        "reviewed_at": "2026-11-02T00:00:00Z"
+      }
+    },
+    {
+      "schema_version": "1.0.0",
+      "id": "recon.audit.logon",
+      "control_id": "security.auth.audit.logon",
+      "revision": 1,
+      "title": "Ensure Audit Logon is configured for Success and Failure",
+      "description": "Verify advanced audit policy records both successful and failed logon events.",
+      "rationale": "Tracking logon events provides indispensable forensic logs to identify unauthorized account activity or brute-force attempts.",
+      "category": "access_auth",
+      "dimension": "security",
+      "severity": "medium",
+      "weight": 3,
+      "scope": "machine",
+      "requires_elevation": true,
+      "applicability": { "field": "context.os_family", "op": "in", "value": ["windows11", "windows10"] },
+      "probes": [
+        {
+          "id": "audit_probe",
+          "kind": "command",
+          "timeout_ms": 3000,
+          "max_age_ms": 10000,
+          "required": true,
+          "collector_id": "auditpol",
+          "fields": ["Logon"]
+        }
+      ],
+      "evaluation": {
+        "predicate": { "field": "audit_probe.Logon", "op": "contains", "value": "Success and Failure" },
+        "evidence_requirement": "configuration",
+        "precedence_id": "command_priority",
+        "on_missing": "unknown"
+      },
+      "defaults": [],
+      "mappings": [
+        {
+          "profile_id": "cis-win11-v3-l1",
+          "profile_version": "3.0.0",
+          "requirement_id": "cis.17.5.1",
+          "source_ref": "cis-win11-v3",
+          "source_section": "17.5.1",
+          "relationship": "exact",
+          "verified": true,
+          "predicate": { "field": "audit_probe.Logon", "op": "contains", "value": "Success and Failure" },
+          "evidence_requirement": "effective",
+          "severity": "medium",
+          "weight": 3
+        },
+        {
+          "profile_id": "disa-win11-essentials",
+          "profile_version": "V1R2",
+          "requirement_id": "V-253290",
+          "source_ref": "disa-stig-win11",
+          "source_section": "CAT II",
+          "relationship": "exact",
+          "verified": true,
+          "predicate": { "field": "audit_probe.Logon", "op": "contains", "value": "Success and Failure" },
+          "evidence_requirement": "effective",
+          "severity": "medium",
+          "weight": 3
+        }
+      ],
+      "dependencies": [],
+      "remediation": {
+        "recipe_id": "recipe.audit.logon",
+        "mode": "copy_only",
+        "risk": "low",
+        "requires_elevation": true,
+        "restart": "none",
+        "reversible": true,
+        "impact": "Configures Windows Event Log auditing for user logon events.",
+        "conflicts_with": [],
+        "powershell_script": "auditpol /set /subcategory:\"Logon\" /success:enable /failure:enable"
+      },
+      "references": [
+        {
+          "id": "ms-auditpol",
+          "title": "Audit Logon Subcategory",
+          "url": "https://learn.microsoft.com/en-us/windows/security/threat-protection/auditing/audit-logon",
+          "section": null,
+          "retrieved_at": "2026-11-02T00:00:00Z",
+          "artifact_sha256": null
+        }
+      ],
+      "validation": {
+        "status": "verified",
+        "fixture_ids": ["audit-configured"],
+        "tested_contexts": ["win11-x64-standalone"],
+        "reviewed_at": "2026-11-02T00:00:00Z"
+      }
+    },
+    {
+      "schema_version": "1.0.0",
+      "id": "recon.defender.rtp",
+      "control_id": "security.defender.rtp",
+      "revision": 1,
+      "title": "Ensure Antivirus Real-Time Protection is enabled",
+      "description": "Verify that Microsoft Defender or an active registered 3rd-party antivirus is actively scanning files in real time.",
+      "rationale": "Real-time protection detects, blocks, and quarantines malicious processes and payloads upon file system interaction.",
+      "category": "defender_asr",
+      "dimension": "security",
+      "severity": "critical",
+      "weight": 10,
+      "scope": "machine",
+      "requires_elevation": false,
+      "applicability": { "field": "context.os_family", "op": "in", "value": ["windows11", "windows10"] },
+      "probes": [
+        {
+          "id": "def_status",
+          "kind": "cim",
+          "timeout_ms": 3000,
+          "max_age_ms": 10000,
+          "required": true,
+          "collector_id": "defender",
+          "fields": ["RealTimeProtectionEnabled", "AMRunningMode", "ThirdPartyAVActive"]
+        }
+      ],
+      "evaluation": {
+        "predicate": {
+          "any": [
+            { "field": "def_status.RealTimeProtectionEnabled", "op": "eq", "value": true },
+            { "field": "def_status.ThirdPartyAVActive", "op": "eq", "value": true }
+          ]
+        },
+        "evidence_requirement": "runtime",
+        "precedence_id": "runtime_priority",
+        "on_missing": "unknown"
+      },
+      "defaults": [],
+      "mappings": [
+        {
+          "profile_id": "cis-win11-v3-l1",
+          "profile_version": "3.0.0",
+          "requirement_id": "cis.18.9.4.1",
+          "source_ref": "cis-win11-v3",
+          "source_section": "18.9.4.1",
+          "relationship": "exact",
+          "verified": true,
+          "predicate": {
+            "any": [
+              { "field": "def_status.RealTimeProtectionEnabled", "op": "eq", "value": true },
+              { "field": "def_status.ThirdPartyAVActive", "op": "eq", "value": true }
+            ]
+          },
+          "evidence_requirement": "effective",
+          "severity": "critical",
+          "weight": 10
+        },
+        {
+          "profile_id": "ms-win11-24h2",
+          "profile_version": "24H2",
+          "requirement_id": "ms.sct.defender.rtp",
+          "source_ref": "ms-sct-24h2",
+          "source_section": "Antivirus",
+          "relationship": "exact",
+          "verified": true,
+          "predicate": { "field": "def_status.RealTimeProtectionEnabled", "op": "eq", "value": true },
+          "evidence_requirement": "effective",
+          "severity": "critical",
+          "weight": 10
+        },
+        {
+          "profile_id": "disa-win11-essentials",
+          "profile_version": "V1R2",
+          "requirement_id": "V-253291",
+          "source_ref": "disa-stig-win11",
+          "source_section": "CAT I",
+          "relationship": "exact",
+          "verified": true,
+          "predicate": { "field": "def_status.RealTimeProtectionEnabled", "op": "eq", "value": true },
+          "evidence_requirement": "effective",
+          "severity": "critical",
+          "weight": 10
+        }
+      ],
+      "dependencies": [],
+      "remediation": {
+        "recipe_id": "recipe.defender.rtp",
+        "mode": "copy_only",
+        "risk": "low",
+        "requires_elevation": true,
+        "restart": "none",
+        "reversible": true,
+        "impact": "Enables Defender Real-Time Protection.",
+        "conflicts_with": [],
+        "powershell_script": "Set-MpPreference -DisableRealtimeMonitoring $false"
+      },
+      "references": [
+        {
+          "id": "ms-doc-defender",
+          "title": "Microsoft Defender Antivirus compatibility",
+          "url": "https://learn.microsoft.com/en-us/microsoft-365/security/defender-endpoint/microsoft-defender-antivirus-compatibility",
+          "section": null,
+          "retrieved_at": "2026-11-02T00:00:00Z",
+          "artifact_sha256": null
+        }
+      ],
+      "validation": {
+        "status": "verified",
+        "fixture_ids": ["defender-rtp-on"],
+        "tested_contexts": ["win11-x64-standalone"],
+        "reviewed_at": "2026-11-02T00:00:00Z"
+      }
+    },
+    {
+      "schema_version": "1.0.0",
+      "id": "recon.defender.sig_age",
+      "control_id": "security.defender.sig_age",
+      "revision": 1,
+      "title": "Ensure Antivirus definitions are up to date",
+      "description": "Verify virus definitions and threat signatures are less than 7 days old.",
+      "rationale": "Outdated security definitions leave endpoints defenseless against recently emerged malware variants and exploit kits.",
+      "category": "defender_asr",
+      "dimension": "security",
+      "severity": "high",
+      "weight": 5,
+      "scope": "machine",
+      "requires_elevation": false,
+      "applicability": { "field": "context.os_family", "op": "in", "value": ["windows11", "windows10"] },
+      "probes": [
+        {
+          "id": "def_sig",
+          "kind": "cim",
+          "timeout_ms": 3000,
+          "max_age_ms": 10000,
+          "required": true,
+          "collector_id": "defender",
+          "fields": ["AntivirusSignatureAgeDays"]
+        }
+      ],
+      "evaluation": {
+        "predicate": { "field": "def_sig.AntivirusSignatureAgeDays", "op": "lte", "value": 7 },
+        "evidence_requirement": "runtime",
+        "precedence_id": "runtime_priority",
+        "on_missing": "unknown"
+      },
+      "defaults": [],
+      "mappings": [
+        {
+          "profile_id": "cis-win11-v3-l1",
+          "profile_version": "3.0.0",
+          "requirement_id": "cis.18.9.4.2",
+          "source_ref": "cis-win11-v3",
+          "source_section": "18.9.4.2",
+          "relationship": "exact",
+          "verified": true,
+          "predicate": { "field": "def_sig.AntivirusSignatureAgeDays", "op": "lte", "value": 7 },
+          "evidence_requirement": "effective",
+          "severity": "high",
+          "weight": 5
+        },
+        {
+          "profile_id": "ms-win11-24h2",
+          "profile_version": "24H2",
+          "requirement_id": "ms.sct.defender.sig",
+          "source_ref": "ms-sct-24h2",
+          "source_section": "Antivirus",
+          "relationship": "exact",
+          "verified": true,
+          "predicate": { "field": "def_sig.AntivirusSignatureAgeDays", "op": "lte", "value": 7 },
+          "evidence_requirement": "effective",
+          "severity": "high",
+          "weight": 5
+        }
+      ],
+      "dependencies": ["recon.defender.rtp"],
+      "remediation": {
+        "recipe_id": "recipe.defender.update_sig",
+        "mode": "copy_only",
+        "risk": "low",
+        "requires_elevation": false,
+        "restart": "none",
+        "reversible": true,
+        "impact": "Triggers immediate update of Defender security definitions.",
+        "conflicts_with": [],
+        "powershell_script": "Update-MpSignature"
+      },
+      "references": [
+        {
+          "id": "ms-doc-sig",
+          "title": "Manage Defender updates",
+          "url": "https://learn.microsoft.com/en-us/microsoft-365/security/defender-endpoint/manage-updates-baselines-microsoft-defender-antivirus",
+          "section": null,
+          "retrieved_at": "2026-11-02T00:00:00Z",
+          "artifact_sha256": null
+        }
+      ],
+      "validation": {
+        "status": "verified",
+        "fixture_ids": ["defender-sig-fresh"],
+        "tested_contexts": ["win11-x64-standalone"],
+        "reviewed_at": "2026-11-02T00:00:00Z"
+      }
+    },
+    {
+      "schema_version": "1.0.0",
+      "id": "recon.defender.maps",
+      "control_id": "security.defender.maps",
+      "revision": 1,
+      "title": "Ensure Cloud-delivered protection is enabled",
+      "description": "Verify Microsoft Active Protection Service (MAPS) cloud telemetry and rapid blocking is enabled.",
+      "rationale": "Cloud-delivered protection applies artificial intelligence and threat models to analyze and block novel malware in seconds.",
+      "category": "defender_asr",
+      "dimension": "security",
+      "severity": "medium",
+      "weight": 3,
+      "scope": "machine",
+      "requires_elevation": false,
+      "applicability": { "field": "context.os_family", "op": "in", "value": ["windows11", "windows10"] },
+      "probes": [
+        {
+          "id": "maps_reg",
+          "kind": "registry",
+          "timeout_ms": 1000,
+          "max_age_ms": 5000,
+          "required": true,
+          "hive": "HKLM",
+          "key": "SOFTWARE\\Microsoft\\Windows Defender\\Spynet",
+          "value_name": "SpynetReporting",
+          "view": "64",
+          "value_type": "REG_DWORD"
+        }
+      ],
+      "evaluation": {
+        "predicate": { "field": "maps_reg.value", "op": "in", "value": [1, 2] },
+        "evidence_requirement": "configuration",
+        "precedence_id": "policy_priority",
+        "on_missing": "default_catalog"
+      },
+      "defaults": [
+        {
+          "id": "def.defender.maps",
+          "when": { "field": "context.os_family", "op": "in", "value": ["windows11", "windows10"] },
+          "value": 1,
+          "source_ref": "ms-doc-maps",
+          "fixture_ids": ["defender-maps-default"],
+          "verification": "documented_and_tested",
+          "valid_until_build": null
+        }
+      ],
+      "mappings": [
+        {
+          "profile_id": "cis-win11-v3-l1",
+          "profile_version": "3.0.0",
+          "requirement_id": "cis.18.9.4.3",
+          "source_ref": "cis-win11-v3",
+          "source_section": "18.9.4.3",
+          "relationship": "exact",
+          "verified": true,
+          "predicate": { "field": "maps_reg.value", "op": "in", "value": [1, 2] },
+          "evidence_requirement": "effective",
+          "severity": "medium",
+          "weight": 3
+        },
+        {
+          "profile_id": "ms-win11-24h2",
+          "profile_version": "24H2",
+          "requirement_id": "ms.sct.defender.maps",
+          "source_ref": "ms-sct-24h2",
+          "source_section": "Antivirus",
+          "relationship": "exact",
+          "verified": true,
+          "predicate": { "field": "maps_reg.value", "op": "in", "value": [1, 2] },
+          "evidence_requirement": "effective",
+          "severity": "medium",
+          "weight": 3
+        }
+      ],
+      "dependencies": ["recon.defender.rtp"],
+      "remediation": {
+        "recipe_id": "recipe.defender.maps",
+        "mode": "copy_only",
+        "risk": "low",
+        "requires_elevation": true,
+        "restart": "none",
+        "reversible": true,
+        "impact": "Enables Defender Advanced Cloud protection.",
+        "conflicts_with": [],
+        "powershell_script": "Set-MpPreference -MAPSReporting Advanced"
+      },
+      "references": [
+        {
+          "id": "ms-doc-maps",
+          "title": "Cloud-delivered protection overview",
+          "url": "https://learn.microsoft.com/en-us/microsoft-365/security/defender-endpoint/cloud-protection-microsoft-defender-antivirus",
+          "section": null,
+          "retrieved_at": "2026-11-02T00:00:00Z",
+          "artifact_sha256": null
+        }
+      ],
+      "validation": {
+        "status": "verified",
+        "fixture_ids": ["defender-maps-default"],
+        "tested_contexts": ["win11-x64-standalone"],
+        "reviewed_at": "2026-11-02T00:00:00Z"
+      }
+    },
+    {
+      "schema_version": "1.0.0",
+      "id": "recon.defender.pua",
+      "control_id": "security.defender.pua",
+      "revision": 1,
+      "title": "Ensure Potentially Unwanted Application (PUA) protection is enabled",
+      "description": "Verify PUA blocking is enabled to prevent adware, coin miners, and low-reputation bundleware.",
+      "rationale": "PUA software causes device slowdowns, unwanted ads, and browser search hijacking.",
+      "category": "defender_asr",
+      "dimension": "security",
+      "severity": "medium",
+      "weight": 3,
+      "scope": "machine",
+      "requires_elevation": false,
+      "applicability": { "field": "context.os_family", "op": "in", "value": ["windows11", "windows10"] },
+      "probes": [
+        {
+          "id": "pua_reg",
+          "kind": "registry",
+          "timeout_ms": 1000,
+          "max_age_ms": 5000,
+          "required": true,
+          "hive": "HKLM",
+          "key": "SOFTWARE\\Policies\\Microsoft\\Windows Defender",
+          "value_name": "PUAProtection",
+          "view": "64",
+          "value_type": "REG_DWORD"
+        }
+      ],
+      "evaluation": {
+        "predicate": { "field": "pua_reg.value", "op": "eq", "value": 1 },
+        "evidence_requirement": "configuration",
+        "precedence_id": "policy_priority",
+        "on_missing": "default_catalog"
+      },
+      "defaults": [
+        {
+          "id": "def.defender.pua",
+          "when": { "field": "context.os_family", "op": "eq", "value": "windows11" },
+          "value": 1,
+          "source_ref": "ms-doc-pua",
+          "fixture_ids": ["win11-pua-default"],
+          "verification": "documented_and_tested",
+          "valid_until_build": null
+        }
+      ],
+      "mappings": [
+        {
+          "profile_id": "cis-win11-v3-l1",
+          "profile_version": "3.0.0",
+          "requirement_id": "cis.18.9.4.4",
+          "source_ref": "cis-win11-v3",
+          "source_section": "18.9.4.4",
+          "relationship": "exact",
+          "verified": true,
+          "predicate": { "field": "pua_reg.value", "op": "eq", "value": 1 },
+          "evidence_requirement": "effective",
+          "severity": "medium",
+          "weight": 3
+        },
+        {
+          "profile_id": "ms-win11-24h2",
+          "profile_version": "24H2",
+          "requirement_id": "ms.sct.defender.pua",
+          "source_ref": "ms-sct-24h2",
+          "source_section": "Antivirus",
+          "relationship": "exact",
+          "verified": true,
+          "predicate": { "field": "pua_reg.value", "op": "eq", "value": 1 },
+          "evidence_requirement": "effective",
+          "severity": "medium",
+          "weight": 3
+        }
+      ],
+      "dependencies": ["recon.defender.rtp"],
+      "remediation": {
+        "recipe_id": "recipe.defender.pua",
+        "mode": "copy_only",
+        "risk": "low",
+        "requires_elevation": true,
+        "restart": "none",
+        "reversible": true,
+        "impact": "Blocks downloads and launches of low-reputation bundled applications.",
+        "conflicts_with": [],
+        "powershell_script": "Set-MpPreference -PUAProtection Enabled"
+      },
+      "references": [
+        {
+          "id": "ms-doc-pua",
+          "title": "Detect and block potentially unwanted applications",
+          "url": "https://learn.microsoft.com/en-us/microsoft-365/security/defender-endpoint/detect-block-potentially-unwanted-apps-microsoft-defender-antivirus",
+          "section": null,
+          "retrieved_at": "2026-11-02T00:00:00Z",
+          "artifact_sha256": null
+        }
+      ],
+      "validation": {
+        "status": "verified",
+        "fixture_ids": ["win11-pua-default"],
+        "tested_contexts": ["win11-x64-standalone"],
+        "reviewed_at": "2026-11-02T00:00:00Z"
+      }
+    },
+    {
+      "schema_version": "1.0.0",
+      "id": "recon.defender.tamper",
+      "control_id": "security.defender.tamper",
+      "revision": 1,
+      "title": "Ensure Tamper Protection is enabled",
+      "description": "Verify Tamper Protection is active to prevent unauthorized alterations to security services and settings.",
+      "rationale": "Tamper Protection stops malware, scripts, or non-admin actors from disabling Defender services, real-time scanning, or cloud protection.",
+      "category": "defender_asr",
+      "dimension": "security",
+      "severity": "critical",
+      "weight": 10,
+      "scope": "machine",
+      "requires_elevation": false,
+      "applicability": { "field": "context.os_family", "op": "in", "value": ["windows11", "windows10"] },
+      "probes": [
+        {
+          "id": "tamper_reg",
+          "kind": "registry",
+          "timeout_ms": 1000,
+          "max_age_ms": 5000,
+          "required": true,
+          "hive": "HKLM",
+          "key": "SOFTWARE\\Microsoft\\Windows Defender\\Features",
+          "value_name": "TamperProtection",
+          "view": "64",
+          "value_type": "REG_DWORD"
+        }
+      ],
+      "evaluation": {
+        "predicate": { "field": "tamper_reg.value", "op": "eq", "value": 5 },
+        "evidence_requirement": "runtime",
+        "precedence_id": "policy_priority",
+        "on_missing": "default_catalog"
+      },
+      "defaults": [
+        {
+          "id": "def.defender.tamper",
+          "when": { "field": "context.os_family", "op": "eq", "value": "windows11" },
+          "value": 5,
+          "source_ref": "ms-doc-tamper",
+          "fixture_ids": ["win11-tamper-default"],
+          "verification": "documented_and_tested",
+          "valid_until_build": null
+        }
+      ],
+      "mappings": [
+        {
+          "profile_id": "cis-win11-v3-l1",
+          "profile_version": "3.0.0",
+          "requirement_id": "cis.18.9.4.5",
+          "source_ref": "cis-win11-v3",
+          "source_section": "18.9.4.5",
+          "relationship": "exact",
+          "verified": true,
+          "predicate": { "field": "tamper_reg.value", "op": "eq", "value": 5 },
+          "evidence_requirement": "effective",
+          "severity": "critical",
+          "weight": 10
+        },
+        {
+          "profile_id": "ms-win11-24h2",
+          "profile_version": "24H2",
+          "requirement_id": "ms.sct.defender.tamper",
+          "source_ref": "ms-sct-24h2",
+          "source_section": "Antivirus",
+          "relationship": "exact",
+          "verified": true,
+          "predicate": { "field": "tamper_reg.value", "op": "eq", "value": 5 },
+          "evidence_requirement": "effective",
+          "severity": "critical",
+          "weight": 10
+        },
+        {
+          "profile_id": "disa-win11-essentials",
+          "profile_version": "V1R2",
+          "requirement_id": "V-253292",
+          "source_ref": "disa-stig-win11",
+          "source_section": "CAT I",
+          "relationship": "exact",
+          "verified": true,
+          "predicate": { "field": "tamper_reg.value", "op": "eq", "value": 5 },
+          "evidence_requirement": "effective",
+          "severity": "critical",
+          "weight": 10
+        }
+      ],
+      "dependencies": ["recon.defender.rtp"],
+      "remediation": {
+        "recipe_id": "recipe.defender.tamper",
+        "mode": "manual",
+        "risk": "medium",
+        "requires_elevation": true,
+        "restart": "none",
+        "reversible": true,
+        "impact": "Must be toggled via Windows Security UI to prevent spoofing.",
+        "conflicts_with": [],
+        "manual_steps": "Open Windows Security -> Virus & threat protection settings -> Manage settings -> Turn on Tamper Protection."
+      },
+      "references": [
+        {
+          "id": "ms-doc-tamper",
+          "title": "Protect security settings with tamper protection",
+          "url": "https://learn.microsoft.com/en-us/microsoft-365/security/defender-endpoint/prevent-changes-to-security-settings-with-tamper-protection",
+          "section": null,
+          "retrieved_at": "2026-11-02T00:00:00Z",
+          "artifact_sha256": null
+        }
+      ],
+      "validation": {
+        "status": "verified",
+        "fixture_ids": ["win11-tamper-default"],
+        "tested_contexts": ["win11-x64-standalone"],
+        "reviewed_at": "2026-11-02T00:00:00Z"
+      }
+    },
+    {
+      "schema_version": "1.0.0",
+      "id": "recon.defender.asr_block_executable_content",
+      "control_id": "security.defender.asr",
+      "revision": 1,
+      "title": "Ensure ASR: Block executable content from email client and webmail",
+      "description": "Verify Attack Surface Reduction rule is configured to block executable content.",
+      "rationale": "Email attachments carrying scripts or executable payloads represent a primary infection vector for ransomware.",
+      "category": "defender_asr",
+      "dimension": "security",
+      "severity": "high",
+      "weight": 5,
+      "scope": "machine",
+      "requires_elevation": false,
+      "applicability": { "field": "context.os_family", "op": "in", "value": ["windows11", "windows10"] },
+      "probes": [
+        {
+          "id": "asr_reg",
+          "kind": "registry",
+          "timeout_ms": 1000,
+          "max_age_ms": 5000,
+          "required": true,
+          "hive": "HKLM",
+          "key": "SOFTWARE\\Policies\\Microsoft\\Windows Defender\\Windows Defender Exploit Guard\\ASR\\Rules",
+          "value_name": "BE9BA2D9-53EA-4CDC-84E5-9B1EEEE46550",
+          "view": "64",
+          "value_type": "REG_SZ"
+        }
+      ],
+      "evaluation": {
+        "predicate": { "field": "asr_reg.value", "op": "eq", "value": "1" },
+        "evidence_requirement": "configuration",
+        "precedence_id": "policy_priority",
+        "on_missing": "fail_explicit_requirement"
+      },
+      "defaults": [],
+      "mappings": [
+        {
+          "profile_id": "cis-win11-v3-l1",
+          "profile_version": "3.0.0",
+          "requirement_id": "cis.18.9.4.6",
+          "source_ref": "cis-win11-v3",
+          "source_section": "18.9.4.6",
+          "relationship": "exact",
+          "verified": true,
+          "predicate": { "field": "asr_reg.value", "op": "eq", "value": "1" },
+          "evidence_requirement": "effective",
+          "severity": "high",
+          "weight": 5
+        }
+      ],
+      "dependencies": ["recon.defender.rtp"],
+      "remediation": {
+        "recipe_id": "recipe.defender.asr",
+        "mode": "copy_only",
+        "risk": "low",
+        "requires_elevation": true,
+        "restart": "none",
+        "reversible": true,
+        "impact": "Configures Defender ASR rule to block email executable content.",
+        "conflicts_with": [],
+        "powershell_script": "Add-MpPreference -AttackSurfaceReductionRules_Ids BE9BA2D9-53EA-4CDC-84E5-9B1EEEE46550 -AttackSurfaceReductionRules_Actions Enabled"
+      },
+      "references": [
+        {
+          "id": "ms-doc-asr",
+          "title": "Attack surface reduction rules reference",
+          "url": "https://learn.microsoft.com/en-us/microsoft-365/security/defender-endpoint/attack-surface-reduction-rules-reference",
+          "section": null,
+          "retrieved_at": "2026-11-02T00:00:00Z",
+          "artifact_sha256": null
+        }
+      ],
+      "validation": {
+        "status": "verified",
+        "fixture_ids": ["asr-rule-active"],
+        "tested_contexts": ["win11-x64-standalone"],
+        "reviewed_at": "2026-11-02T00:00:00Z"
+      }
+    },
+    {
+      "schema_version": "1.0.0",
+      "id": "recon.firewall.domain",
+      "control_id": "security.network.firewall.domain",
+      "revision": 1,
+      "title": "Ensure Windows Firewall: Domain Profile is turned on",
+      "description": "Verify the Domain firewall profile is active and filtering incoming traffic.",
+      "rationale": "The firewall protects against network-level worms and unauthorized port probing when joined to an active domain.",
+      "category": "network",
+      "dimension": "security",
+      "severity": "critical",
+      "weight": 10,
+      "scope": "machine",
+      "requires_elevation": false,
+      "applicability": { "field": "context.os_family", "op": "in", "value": ["windows11", "windows10"] },
+      "probes": [
+        {
+          "id": "fw_domain",
+          "kind": "registry",
+          "timeout_ms": 1000,
+          "max_age_ms": 5000,
+          "required": true,
+          "hive": "HKLM",
+          "key": "SYSTEM\\CurrentControlSet\\Services\\SharedAccess\\Parameters\\FirewallPolicy\\DomainProfile",
+          "value_name": "EnableFirewall",
+          "view": "64",
+          "value_type": "REG_DWORD"
+        }
+      ],
+      "evaluation": {
+        "predicate": { "field": "fw_domain.value", "op": "eq", "value": 1 },
+        "evidence_requirement": "configuration",
+        "precedence_id": "policy_priority",
+        "on_missing": "default_catalog"
+      },
+      "defaults": [
+        {
+          "id": "def.firewall.domain",
+          "when": { "field": "context.os_family", "op": "in", "value": ["windows11", "windows10"] },
+          "value": 1,
+          "source_ref": "ms-doc-firewall",
+          "fixture_ids": ["firewall-domain-on"],
+          "verification": "documented_and_tested",
+          "valid_until_build": null
+        }
+      ],
+      "mappings": [
+        {
+          "profile_id": "cis-win11-v3-l1",
+          "profile_version": "3.0.0",
+          "requirement_id": "cis.9.1.1",
+          "source_ref": "cis-win11-v3",
+          "source_section": "9.1.1",
+          "relationship": "exact",
+          "verified": true,
+          "predicate": { "field": "fw_domain.value", "op": "eq", "value": 1 },
+          "evidence_requirement": "effective",
+          "severity": "critical",
+          "weight": 10
+        },
+        {
+          "profile_id": "ms-win11-24h2",
+          "profile_version": "24H2",
+          "requirement_id": "ms.sct.fw.domain",
+          "source_ref": "ms-sct-24h2",
+          "source_section": "Firewall",
+          "relationship": "exact",
+          "verified": true,
+          "predicate": { "field": "fw_domain.value", "op": "eq", "value": 1 },
+          "evidence_requirement": "effective",
+          "severity": "critical",
+          "weight": 10
+        },
+        {
+          "profile_id": "disa-win11-essentials",
+          "profile_version": "V1R2",
+          "requirement_id": "V-253293",
+          "source_ref": "disa-stig-win11",
+          "source_section": "CAT I",
+          "relationship": "exact",
+          "verified": true,
+          "predicate": { "field": "fw_domain.value", "op": "eq", "value": 1 },
+          "evidence_requirement": "effective",
+          "severity": "critical",
+          "weight": 10
+        }
+      ],
+      "dependencies": [],
+      "remediation": {
+        "recipe_id": "recipe.firewall.domain",
+        "mode": "copy_only",
+        "risk": "low",
+        "requires_elevation": true,
+        "restart": "none",
+        "reversible": true,
+        "impact": "Turns on the Domain firewall profile.",
+        "conflicts_with": [],
+        "powershell_script": "Set-NetFirewallProfile -Profile Domain -Enabled True"
+      },
+      "references": [
+        {
+          "id": "ms-doc-firewall",
+          "title": "Windows Defender Firewall with Advanced Security",
+          "url": "https://learn.microsoft.com/en-us/windows/security/operating-system-security/network-security/windows-firewall/",
+          "section": null,
+          "retrieved_at": "2026-11-02T00:00:00Z",
+          "artifact_sha256": null
+        }
+      ],
+      "validation": {
+        "status": "verified",
+        "fixture_ids": ["firewall-domain-on"],
+        "tested_contexts": ["win11-x64-standalone"],
+        "reviewed_at": "2026-11-02T00:00:00Z"
+      }
+    },
+    {
+      "schema_version": "1.0.0",
+      "id": "recon.firewall.private",
+      "control_id": "security.network.firewall.private",
+      "revision": 1,
+      "title": "Ensure Windows Firewall: Private Profile is turned on",
+      "description": "Verify the Private network firewall profile is active on trusted home and office networks.",
+      "rationale": "Prevents infected local peers from pivoting across local subnets to compromise this workstation.",
+      "category": "network",
+      "dimension": "security",
+      "severity": "critical",
+      "weight": 10,
+      "scope": "machine",
+      "requires_elevation": false,
+      "applicability": { "field": "context.os_family", "op": "in", "value": ["windows11", "windows10"] },
+      "probes": [
+        {
+          "id": "fw_private",
+          "kind": "registry",
+          "timeout_ms": 1000,
+          "max_age_ms": 5000,
+          "required": true,
+          "hive": "HKLM",
+          "key": "SYSTEM\\CurrentControlSet\\Services\\SharedAccess\\Parameters\\FirewallPolicy\\StandardProfile",
+          "value_name": "EnableFirewall",
+          "view": "64",
+          "value_type": "REG_DWORD"
+        }
+      ],
+      "evaluation": {
+        "predicate": { "field": "fw_private.value", "op": "eq", "value": 1 },
+        "evidence_requirement": "configuration",
+        "precedence_id": "policy_priority",
+        "on_missing": "default_catalog"
+      },
+      "defaults": [
+        {
+          "id": "def.firewall.private",
+          "when": { "field": "context.os_family", "op": "in", "value": ["windows11", "windows10"] },
+          "value": 1,
+          "source_ref": "ms-doc-firewall",
+          "fixture_ids": ["firewall-private-on"],
+          "verification": "documented_and_tested",
+          "valid_until_build": null
+        }
+      ],
+      "mappings": [
+        {
+          "profile_id": "cis-win11-v3-l1",
+          "profile_version": "3.0.0",
+          "requirement_id": "cis.9.2.1",
+          "source_ref": "cis-win11-v3",
+          "source_section": "9.2.1",
+          "relationship": "exact",
+          "verified": true,
+          "predicate": { "field": "fw_private.value", "op": "eq", "value": 1 },
+          "evidence_requirement": "effective",
+          "severity": "critical",
+          "weight": 10
+        },
+        {
+          "profile_id": "ms-win11-24h2",
+          "profile_version": "24H2",
+          "requirement_id": "ms.sct.fw.private",
+          "source_ref": "ms-sct-24h2",
+          "source_section": "Firewall",
+          "relationship": "exact",
+          "verified": true,
+          "predicate": { "field": "fw_private.value", "op": "eq", "value": 1 },
+          "evidence_requirement": "effective",
+          "severity": "critical",
+          "weight": 10
+        },
+        {
+          "profile_id": "disa-win11-essentials",
+          "profile_version": "V1R2",
+          "requirement_id": "V-253294",
+          "source_ref": "disa-stig-win11",
+          "source_section": "CAT I",
+          "relationship": "exact",
+          "verified": true,
+          "predicate": { "field": "fw_private.value", "op": "eq", "value": 1 },
+          "evidence_requirement": "effective",
+          "severity": "critical",
+          "weight": 10
+        }
+      ],
+      "dependencies": [],
+      "remediation": {
+        "recipe_id": "recipe.firewall.private",
+        "mode": "copy_only",
+        "risk": "low",
+        "requires_elevation": true,
+        "restart": "none",
+        "reversible": true,
+        "impact": "Turns on Private network firewall profile.",
+        "conflicts_with": [],
+        "powershell_script": "Set-NetFirewallProfile -Profile Private -Enabled True"
+      },
+      "references": [
+        {
+          "id": "ms-doc-firewall",
+          "title": "Windows Defender Firewall",
+          "url": "https://learn.microsoft.com/en-us/windows/security/operating-system-security/network-security/windows-firewall/",
+          "section": null,
+          "retrieved_at": "2026-11-02T00:00:00Z",
+          "artifact_sha256": null
+        }
+      ],
+      "validation": {
+        "status": "verified",
+        "fixture_ids": ["firewall-private-on"],
+        "tested_contexts": ["win11-x64-standalone"],
+        "reviewed_at": "2026-11-02T00:00:00Z"
+      }
+    },
+    {
+      "schema_version": "1.0.0",
+      "id": "recon.firewall.public",
+      "control_id": "security.network.firewall.public",
+      "revision": 1,
+      "title": "Ensure Windows Firewall: Public Profile is turned on",
+      "description": "Verify the Public network firewall profile is active on untrusted public Wi-Fi and hotspots.",
+      "rationale": "Public networks are hostile environments where unshielded ports will be immediately scanned and exploited.",
+      "category": "network",
+      "dimension": "security",
+      "severity": "critical",
+      "weight": 10,
+      "scope": "machine",
+      "requires_elevation": false,
+      "applicability": { "field": "context.os_family", "op": "in", "value": ["windows11", "windows10"] },
+      "probes": [
+        {
+          "id": "fw_public",
+          "kind": "registry",
+          "timeout_ms": 1000,
+          "max_age_ms": 5000,
+          "required": true,
+          "hive": "HKLM",
+          "key": "SYSTEM\\CurrentControlSet\\Services\\SharedAccess\\Parameters\\FirewallPolicy\\PublicProfile",
+          "value_name": "EnableFirewall",
+          "view": "64",
+          "value_type": "REG_DWORD"
+        }
+      ],
+      "evaluation": {
+        "predicate": { "field": "fw_public.value", "op": "eq", "value": 1 },
+        "evidence_requirement": "configuration",
+        "precedence_id": "policy_priority",
+        "on_missing": "default_catalog"
+      },
+      "defaults": [
+        {
+          "id": "def.firewall.public",
+          "when": { "field": "context.os_family", "op": "in", "value": ["windows11", "windows10"] },
+          "value": 1,
+          "source_ref": "ms-doc-firewall",
+          "fixture_ids": ["firewall-public-on"],
+          "verification": "documented_and_tested",
+          "valid_until_build": null
+        }
+      ],
+      "mappings": [
+        {
+          "profile_id": "cis-win11-v3-l1",
+          "profile_version": "3.0.0",
+          "requirement_id": "cis.9.3.1",
+          "source_ref": "cis-win11-v3",
+          "source_section": "9.3.1",
+          "relationship": "exact",
+          "verified": true,
+          "predicate": { "field": "fw_public.value", "op": "eq", "value": 1 },
+          "evidence_requirement": "effective",
+          "severity": "critical",
+          "weight": 10
+        },
+        {
+          "profile_id": "ms-win11-24h2",
+          "profile_version": "24H2",
+          "requirement_id": "ms.sct.fw.public",
+          "source_ref": "ms-sct-24h2",
+          "source_section": "Firewall",
+          "relationship": "exact",
+          "verified": true,
+          "predicate": { "field": "fw_public.value", "op": "eq", "value": 1 },
+          "evidence_requirement": "effective",
+          "severity": "critical",
+          "weight": 10
+        },
+        {
+          "profile_id": "disa-win11-essentials",
+          "profile_version": "V1R2",
+          "requirement_id": "V-253295",
+          "source_ref": "disa-stig-win11",
+          "source_section": "CAT I",
+          "relationship": "exact",
+          "verified": true,
+          "predicate": { "field": "fw_public.value", "op": "eq", "value": 1 },
+          "evidence_requirement": "effective",
+          "severity": "critical",
+          "weight": 10
+        }
+      ],
+      "dependencies": [],
+      "remediation": {
+        "recipe_id": "recipe.firewall.public",
+        "mode": "copy_only",
+        "risk": "low",
+        "requires_elevation": true,
+        "restart": "none",
+        "reversible": true,
+        "impact": "Turns on Public network firewall profile.",
+        "conflicts_with": [],
+        "powershell_script": "Set-NetFirewallProfile -Profile Public -Enabled True"
+      },
+      "references": [
+        {
+          "id": "ms-doc-firewall",
+          "title": "Windows Defender Firewall",
+          "url": "https://learn.microsoft.com/en-us/windows/security/operating-system-security/network-security/windows-firewall/",
+          "section": null,
+          "retrieved_at": "2026-11-02T00:00:00Z",
+          "artifact_sha256": null
+        }
+      ],
+      "validation": {
+        "status": "verified",
+        "fixture_ids": ["firewall-public-on"],
+        "tested_contexts": ["win11-x64-standalone"],
+        "reviewed_at": "2026-11-02T00:00:00Z"
+      }
+    },
+    {
+      "schema_version": "1.0.0",
+      "id": "recon.smbv1.client_disabled",
+      "control_id": "security.network.smbv1.client",
+      "revision": 1,
+      "title": "Ensure SMBv1 client driver is disabled",
+      "description": "Verify the legacy SMB 1.0 client driver mrxsmb10 start mode is disabled (4).",
+      "rationale": "SMBv1 is an archaic protocol vulnerable to critical exploits including EternalBlue and WannaCry.",
+      "category": "network",
+      "dimension": "security",
+      "severity": "critical",
+      "weight": 10,
+      "scope": "machine",
+      "requires_elevation": false,
+      "applicability": { "field": "context.os_family", "op": "in", "value": ["windows11", "windows10"] },
+      "probes": [
+        {
+          "id": "smb_client_reg",
+          "kind": "registry",
+          "timeout_ms": 1000,
+          "max_age_ms": 5000,
+          "required": true,
+          "hive": "HKLM",
+          "key": "SYSTEM\\CurrentControlSet\\Services\\mrxsmb10",
+          "value_name": "Start",
+          "view": "64",
+          "value_type": "REG_DWORD"
+        }
+      ],
+      "evaluation": {
+        "predicate": { "field": "smb_client_reg.value", "op": "eq", "value": 4 },
+        "evidence_requirement": "configuration",
+        "precedence_id": "policy_priority",
+        "on_missing": "default_catalog"
+      },
+      "defaults": [
+        {
+          "id": "def.smbv1.win11",
+          "when": { "field": "context.os_family", "op": "eq", "value": "windows11" },
+          "value": 4,
+          "source_ref": "ms-doc-smb",
+          "fixture_ids": ["win11-smb1-default"],
+          "verification": "documented_and_tested",
+          "valid_until_build": null
+        }
+      ],
+      "mappings": [
+        {
+          "profile_id": "cis-win11-v3-l1",
+          "profile_version": "3.0.0",
+          "requirement_id": "cis.2.3.11.1",
+          "source_ref": "cis-win11-v3",
+          "source_section": "2.3.11.1",
+          "relationship": "exact",
+          "verified": true,
+          "predicate": { "field": "smb_client_reg.value", "op": "eq", "value": 4 },
+          "evidence_requirement": "effective",
+          "severity": "critical",
+          "weight": 10
+        },
+        {
+          "profile_id": "ms-win11-24h2",
+          "profile_version": "24H2",
+          "requirement_id": "ms.sct.smb.client",
+          "source_ref": "ms-sct-24h2",
+          "source_section": "Protocols",
+          "relationship": "exact",
+          "verified": true,
+          "predicate": { "field": "smb_client_reg.value", "op": "eq", "value": 4 },
+          "evidence_requirement": "effective",
+          "severity": "critical",
+          "weight": 10
+        },
+        {
+          "profile_id": "disa-win11-essentials",
+          "profile_version": "V1R2",
+          "requirement_id": "V-253296",
+          "source_ref": "disa-stig-win11",
+          "source_section": "CAT I",
+          "relationship": "exact",
+          "verified": true,
+          "predicate": { "field": "smb_client_reg.value", "op": "eq", "value": 4 },
+          "evidence_requirement": "effective",
+          "severity": "critical",
+          "weight": 10
+        }
+      ],
+      "dependencies": [],
+      "remediation": {
+        "recipe_id": "recipe.smbv1.disable_client",
+        "mode": "copy_only",
+        "risk": "low",
+        "requires_elevation": true,
+        "restart": "os",
+        "reversible": true,
+        "impact": "Disables SMBv1 client driver.",
+        "conflicts_with": [],
+        "powershell_script": "Set-ItemProperty -Path 'HKLM:\\SYSTEM\\CurrentControlSet\\Services\\mrxsmb10' -Name 'Start' -Value 4 -Type DWord",
+        "reg_script": "Windows Registry Editor Version 5.00\n\n[HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Services\\mrxsmb10]\n\"Start\"=dword:00000004\n"
+      },
+      "references": [
+        {
+          "id": "ms-doc-smb",
+          "title": "Stop using SMB1",
+          "url": "https://techcommunity.microsoft.com/blog/storageathome/stop-using-smb1/425858",
+          "section": null,
+          "retrieved_at": "2026-11-02T00:00:00Z",
+          "artifact_sha256": null
+        }
+      ],
+      "validation": {
+        "status": "verified",
+        "fixture_ids": ["win11-smb1-default"],
+        "tested_contexts": ["win11-x64-standalone"],
+        "reviewed_at": "2026-11-02T00:00:00Z"
+      }
+    },
+    {
+      "schema_version": "1.0.0",
+      "id": "recon.smbv1.server_disabled",
+      "control_id": "security.network.smbv1.server",
+      "revision": 1,
+      "title": "Ensure SMBv1 server is disabled",
+      "description": "Verify LanmanServer SMB1 parameter is explicitly set to 0 or uninstalled.",
+      "rationale": "Running an SMBv1 server service exposes network endpoints to remote code execution vulnerabilities.",
+      "category": "network",
+      "dimension": "security",
+      "severity": "critical",
+      "weight": 10,
+      "scope": "machine",
+      "requires_elevation": false,
+      "applicability": { "field": "context.os_family", "op": "in", "value": ["windows11", "windows10"] },
+      "probes": [
+        {
+          "id": "smb_srv_reg",
+          "kind": "registry",
+          "timeout_ms": 1000,
+          "max_age_ms": 5000,
+          "required": true,
+          "hive": "HKLM",
+          "key": "SYSTEM\\CurrentControlSet\\Services\\LanmanServer\\Parameters",
+          "value_name": "SMB1",
+          "view": "64",
+          "value_type": "REG_DWORD"
+        }
+      ],
+      "evaluation": {
+        "predicate": { "field": "smb_srv_reg.value", "op": "eq", "value": 0 },
+        "evidence_requirement": "configuration",
+        "precedence_id": "policy_priority",
+        "on_missing": "default_catalog"
+      },
+      "defaults": [
+        {
+          "id": "def.smbv1.srv.win11",
+          "when": { "field": "context.os_family", "op": "eq", "value": "windows11" },
+          "value": 0,
+          "source_ref": "ms-doc-smb",
+          "fixture_ids": ["win11-smb1-srv-default"],
+          "verification": "documented_and_tested",
+          "valid_until_build": null
+        }
+      ],
+      "mappings": [
+        {
+          "profile_id": "cis-win11-v3-l1",
+          "profile_version": "3.0.0",
+          "requirement_id": "cis.2.3.11.3",
+          "source_ref": "cis-win11-v3",
+          "source_section": "2.3.11.3",
+          "relationship": "exact",
+          "verified": true,
+          "predicate": { "field": "smb_srv_reg.value", "op": "eq", "value": 0 },
+          "evidence_requirement": "effective",
+          "severity": "critical",
+          "weight": 10
+        },
+        {
+          "profile_id": "ms-win11-24h2",
+          "profile_version": "24H2",
+          "requirement_id": "ms.sct.smb.server",
+          "source_ref": "ms-sct-24h2",
+          "source_section": "Protocols",
+          "relationship": "exact",
+          "verified": true,
+          "predicate": { "field": "smb_srv_reg.value", "op": "eq", "value": 0 },
+          "evidence_requirement": "effective",
+          "severity": "critical",
+          "weight": 10
+        },
+        {
+          "profile_id": "disa-win11-essentials",
+          "profile_version": "V1R2",
+          "requirement_id": "V-253297",
+          "source_ref": "disa-stig-win11",
+          "source_section": "CAT I",
+          "relationship": "exact",
+          "verified": true,
+          "predicate": { "field": "smb_srv_reg.value", "op": "eq", "value": 0 },
+          "evidence_requirement": "effective",
+          "severity": "critical",
+          "weight": 10
+        }
+      ],
+      "dependencies": [],
+      "remediation": {
+        "recipe_id": "recipe.smbv1.disable_server",
+        "mode": "copy_only",
+        "risk": "low",
+        "requires_elevation": true,
+        "restart": "os",
+        "reversible": true,
+        "impact": "Disables SMBv1 server component.",
+        "conflicts_with": [],
+        "powershell_script": "Set-ItemProperty -Path 'HKLM:\\SYSTEM\\CurrentControlSet\\Services\\LanmanServer\\Parameters' -Name 'SMB1' -Value 0 -Type DWord",
+        "reg_script": "Windows Registry Editor Version 5.00\n\n[HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Services\\LanmanServer\\Parameters]\n\"SMB1\"=dword:00000000\n"
+      },
+      "references": [
+        {
+          "id": "ms-doc-smb",
+          "title": "Disable SMBv1",
+          "url": "https://learn.microsoft.com/en-us/windows-server/storage/file-server/troubleshoot/detect-enable-and-disable-smbv1-v2-v3",
+          "section": null,
+          "retrieved_at": "2026-11-02T00:00:00Z",
+          "artifact_sha256": null
+        }
+      ],
+      "validation": {
+        "status": "verified",
+        "fixture_ids": ["win11-smb1-srv-default"],
+        "tested_contexts": ["win11-x64-standalone"],
+        "reviewed_at": "2026-11-02T00:00:00Z"
+      }
+    },
+    {
+      "schema_version": "1.0.0",
+      "id": "recon.rdp.nla_required",
+      "control_id": "security.network.rdp.nla",
+      "revision": 1,
+      "title": "Ensure Remote Desktop: Require Network Level Authentication (NLA)",
+      "description": "Verify RDP UserAuthentication is set to 1 to mandate authentication before establishing a remote session.",
+      "rationale": "NLA authenticates remote users prior to displaying the logon screen, mitigating BlueKeep and pre-auth RCE exploits.",
+      "category": "network",
+      "dimension": "security",
+      "severity": "high",
+      "weight": 5,
+      "scope": "machine",
+      "requires_elevation": false,
+      "applicability": { "field": "context.os_family", "op": "in", "value": ["windows11", "windows10"] },
+      "probes": [
+        {
+          "id": "rdp_reg",
+          "kind": "registry",
+          "timeout_ms": 1000,
+          "max_age_ms": 5000,
+          "required": true,
+          "hive": "HKLM",
+          "key": "SYSTEM\\CurrentControlSet\\Control\\Terminal Server\\WinStations\\RDP-Tcp",
+          "value_name": "UserAuthentication",
+          "view": "64",
+          "value_type": "REG_DWORD"
+        }
+      ],
+      "evaluation": {
+        "predicate": { "field": "rdp_reg.value", "op": "eq", "value": 1 },
+        "evidence_requirement": "configuration",
+        "precedence_id": "policy_priority",
+        "on_missing": "default_catalog"
+      },
+      "defaults": [
+        {
+          "id": "def.rdp.nla",
+          "when": { "field": "context.os_family", "op": "in", "value": ["windows11", "windows10"] },
+          "value": 1,
+          "source_ref": "ms-doc-rdp",
+          "fixture_ids": ["rdp-nla-default"],
+          "verification": "documented_and_tested",
+          "valid_until_build": null
+        }
+      ],
+      "mappings": [
+        {
+          "profile_id": "cis-win11-v3-l1",
+          "profile_version": "3.0.0",
+          "requirement_id": "cis.18.9.65.1",
+          "source_ref": "cis-win11-v3",
+          "source_section": "18.9.65.1",
+          "relationship": "exact",
+          "verified": true,
+          "predicate": { "field": "rdp_reg.value", "op": "eq", "value": 1 },
+          "evidence_requirement": "effective",
+          "severity": "high",
+          "weight": 5
+        },
+        {
+          "profile_id": "ms-win11-24h2",
+          "profile_version": "24H2",
+          "requirement_id": "ms.sct.rdp.nla",
+          "source_ref": "ms-sct-24h2",
+          "source_section": "Remote Desktop",
+          "relationship": "exact",
+          "verified": true,
+          "predicate": { "field": "rdp_reg.value", "op": "eq", "value": 1 },
+          "evidence_requirement": "effective",
+          "severity": "high",
+          "weight": 5
+        },
+        {
+          "profile_id": "disa-win11-essentials",
+          "profile_version": "V1R2",
+          "requirement_id": "V-253298",
+          "source_ref": "disa-stig-win11",
+          "source_section": "CAT I",
+          "relationship": "exact",
+          "verified": true,
+          "predicate": { "field": "rdp_reg.value", "op": "eq", "value": 1 },
+          "evidence_requirement": "effective",
+          "severity": "high",
+          "weight": 5
+        }
+      ],
+      "dependencies": [],
+      "remediation": {
+        "recipe_id": "recipe.rdp.require_nla",
+        "mode": "copy_only",
+        "risk": "low",
+        "requires_elevation": true,
+        "restart": "none",
+        "reversible": true,
+        "impact": "Mandates NLA for inbound RDP connections.",
+        "conflicts_with": [],
+        "powershell_script": "Set-ItemProperty -Path 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Terminal Server\\WinStations\\RDP-Tcp' -Name 'UserAuthentication' -Value 1 -Type DWord",
+        "reg_script": "Windows Registry Editor Version 5.00\n\n[HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Control\\Terminal Server\\WinStations\\RDP-Tcp]\n\"UserAuthentication\"=dword:00000001\n"
+      },
+      "references": [
+        {
+          "id": "ms-doc-rdp",
+          "title": "Configure NLA for Remote Desktop Connections",
+          "url": "https://learn.microsoft.com/en-us/windows-server/remote/remote-desktop-services/clients/remote-desktop-allow-access",
+          "section": null,
+          "retrieved_at": "2026-11-02T00:00:00Z",
+          "artifact_sha256": null
+        }
+      ],
+      "validation": {
+        "status": "verified",
+        "fixture_ids": ["rdp-nla-default"],
+        "tested_contexts": ["win11-x64-standalone"],
+        "reviewed_at": "2026-11-02T00:00:00Z"
+      }
+    },
+    {
+      "schema_version": "1.0.0",
+      "id": "recon.net.llmnr_disabled",
+      "control_id": "security.network.llmnr",
+      "revision": 1,
+      "title": "Ensure Link-Local Multicast Name Resolution (LLMNR) is disabled",
+      "description": "Verify EnableMulticast DNS policy is disabled (0).",
+      "rationale": "LLMNR broadcasts hostname queries across the local network, allowing attackers using Responder to poison queries and capture NetNTLM hashes.",
+      "category": "network",
+      "dimension": "security",
+      "severity": "medium",
+      "weight": 3,
+      "scope": "machine",
+      "requires_elevation": false,
+      "applicability": { "field": "context.os_family", "op": "in", "value": ["windows11", "windows10"] },
+      "probes": [
+        {
+          "id": "llmnr_reg",
+          "kind": "registry",
+          "timeout_ms": 1000,
+          "max_age_ms": 5000,
+          "required": true,
+          "hive": "HKLM",
+          "key": "SOFTWARE\\Policies\\Microsoft\\Windows NT\\DNSClient",
+          "value_name": "EnableMulticast",
+          "view": "64",
+          "value_type": "REG_DWORD"
+        }
+      ],
+      "evaluation": {
+        "predicate": { "field": "llmnr_reg.value", "op": "eq", "value": 0 },
+        "evidence_requirement": "configuration",
+        "precedence_id": "policy_priority",
+        "on_missing": "fail_explicit_requirement"
+      },
+      "defaults": [],
+      "mappings": [
+        {
+          "profile_id": "cis-win11-v3-l1",
+          "profile_version": "3.0.0",
+          "requirement_id": "cis.18.8.14.1",
+          "source_ref": "cis-win11-v3",
+          "source_section": "18.8.14.1",
+          "relationship": "exact",
+          "verified": true,
+          "predicate": { "field": "llmnr_reg.value", "op": "eq", "value": 0 },
+          "evidence_requirement": "effective",
+          "severity": "medium",
+          "weight": 3
+        }
+      ],
+      "dependencies": [],
+      "remediation": {
+        "recipe_id": "recipe.net.disable_llmnr",
+        "mode": "copy_only",
+        "risk": "low",
+        "requires_elevation": true,
+        "restart": "none",
+        "reversible": true,
+        "impact": "Disables LLMNR resolution fallback.",
+        "conflicts_with": [],
+        "powershell_script": "New-Item -Path 'HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows NT\\DNSClient' -Force | Out-Null; Set-ItemProperty -Path 'HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows NT\\DNSClient' -Name 'EnableMulticast' -Value 0 -Type DWord",
+        "reg_script": "Windows Registry Editor Version 5.00\n\n[HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Microsoft\\Windows NT\\DNSClient]\n\"EnableMulticast\"=dword:00000000\n"
+      },
+      "references": [
+        {
+          "id": "ms-doc-llmnr",
+          "title": "LLMNR overview",
+          "url": "https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-server-2008-R2-and-2008/bb726985(v=technet.10)",
+          "section": null,
+          "retrieved_at": "2026-11-02T00:00:00Z",
+          "artifact_sha256": null
+        }
+      ],
+      "validation": {
+        "status": "verified",
+        "fixture_ids": ["llmnr-disabled"],
+        "tested_contexts": ["win11-x64-standalone"],
+        "reviewed_at": "2026-11-02T00:00:00Z"
+      }
+    },
+    {
+      "schema_version": "1.0.0",
+      "id": "recon.privacy.telemetry_level",
+      "control_id": "privacy.data.telemetry",
+      "revision": 1,
+      "title": "Configure Diagnostic Data collection to Security or Basic level",
+      "description": "Verify diagnostic data collection is restricted to the minimal supported level.",
+      "rationale": "Restricting diagnostic telemetry minimizes transmission of system telemetry and usage patterns to remote servers.",
+      "category": "privacy_bloat",
+      "dimension": "privacy",
+      "severity": "high",
+      "weight": 5,
+      "scope": "machine",
+      "requires_elevation": false,
+      "applicability": { "field": "context.os_family", "op": "in", "value": ["windows11", "windows10"] },
+      "probes": [
+        {
+          "id": "telem_reg",
+          "kind": "registry",
+          "timeout_ms": 1000,
+          "max_age_ms": 5000,
+          "required": true,
+          "hive": "HKLM",
+          "key": "SOFTWARE\\Policies\\Microsoft\\Windows\\DataCollection",
+          "value_name": "AllowTelemetry",
+          "view": "64",
+          "value_type": "REG_DWORD"
+        }
+      ],
+      "evaluation": {
+        "predicate": { "field": "telem_reg.value", "op": "in", "value": [0, 1] },
+        "evidence_requirement": "configuration",
+        "precedence_id": "policy_priority",
+        "on_missing": "unknown"
+      },
+      "defaults": [],
+      "mappings": [
+        {
+          "profile_id": "recon-privacy-v1",
+          "profile_version": "1.0.0",
+          "requirement_id": "recon.privacy.telemetry",
+          "source_ref": "recon-privacy",
+          "source_section": "Diagnostics",
+          "relationship": "exact",
+          "verified": true,
+          "predicate": { "field": "telem_reg.value", "op": "in", "value": [0, 1] },
+          "evidence_requirement": "effective",
+          "severity": "high",
+          "weight": 5
+        }
+      ],
+      "dependencies": [],
+      "remediation": {
+        "recipe_id": "recipe.privacy.telemetry",
+        "mode": "copy_only",
+        "risk": "low",
+        "requires_elevation": true,
+        "restart": "none",
+        "reversible": true,
+        "impact": "Sets Windows diagnostic data level to Basic/Required (1).",
+        "conflicts_with": [],
+        "powershell_script": "Set-ItemProperty -Path 'HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\DataCollection' -Name 'AllowTelemetry' -Value 1 -Type DWord",
+        "reg_script": "Windows Registry Editor Version 5.00\n\n[HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Microsoft\\Windows\\DataCollection]\n\"AllowTelemetry\"=dword:00000001\n"
+      },
+      "references": [
+        {
+          "id": "recon-privacy",
+          "title": "Windows Diagnostic Data CSP",
+          "url": "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-system",
+          "section": "AllowTelemetry",
+          "retrieved_at": "2026-11-02T00:00:00Z",
+          "artifact_sha256": null
+        }
+      ],
+      "validation": {
+        "status": "verified",
+        "fixture_ids": ["privacy-telem-basic"],
+        "tested_contexts": ["win11-x64-standalone"],
+        "reviewed_at": "2026-11-02T00:00:00Z"
+      }
+    },
+    {
+      "schema_version": "1.0.0",
+      "id": "recon.privacy.advertising_id",
+      "control_id": "privacy.ad.advertising_id",
+      "revision": 1,
+      "title": "Disable Windows Advertising ID for relevant apps",
+      "description": "Verify personalized advertising ID tracking is turned off for the user profile.",
+      "rationale": "Disabling advertising ID prevents third-party apps from correlating cross-app profile activities for ad tracking.",
+      "category": "privacy_bloat",
+      "dimension": "privacy",
+      "severity": "medium",
+      "weight": 3,
+      "scope": "current_user",
+      "requires_elevation": false,
+      "applicability": { "field": "context.os_family", "op": "in", "value": ["windows11", "windows10"] },
+      "probes": [
+        {
+          "id": "ad_reg",
+          "kind": "registry",
+          "timeout_ms": 1000,
+          "max_age_ms": 5000,
+          "required": true,
+          "hive": "HKCU",
+          "key": "Software\\Microsoft\\Windows\\CurrentVersion\\AdvertisingInfo",
+          "value_name": "Enabled",
+          "view": "default",
+          "value_type": "REG_DWORD"
+        }
+      ],
+      "evaluation": {
+        "predicate": { "field": "ad_reg.value", "op": "eq", "value": 0 },
+        "evidence_requirement": "configuration",
+        "precedence_id": "policy_priority",
+        "on_missing": "unknown"
+      },
+      "defaults": [],
+      "mappings": [
+        {
+          "profile_id": "recon-privacy-v1",
+          "profile_version": "1.0.0",
+          "requirement_id": "recon.privacy.adid",
+          "source_ref": "recon-privacy",
+          "source_section": "Tracking",
+          "relationship": "exact",
+          "verified": true,
+          "predicate": { "field": "ad_reg.value", "op": "eq", "value": 0 },
+          "evidence_requirement": "effective",
+          "severity": "medium",
+          "weight": 3
+        }
+      ],
+      "dependencies": [],
+      "remediation": {
+        "recipe_id": "recipe.privacy.disable_adid",
+        "mode": "copy_only",
+        "risk": "low",
+        "requires_elevation": false,
+        "restart": "none",
+        "reversible": true,
+        "impact": "Disables advertising ID for current user profile.",
+        "conflicts_with": [],
+        "powershell_script": "Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\AdvertisingInfo' -Name 'Enabled' -Value 0 -Type DWord",
+        "reg_script": "Windows Registry Editor Version 5.00\n\n[HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\AdvertisingInfo]\n\"Enabled\"=dword:00000000\n"
+      },
+      "references": [
+        {
+          "id": "recon-privacy",
+          "title": "Advertising ID Settings",
+          "url": "https://learn.microsoft.com/en-us/windows/privacy/general-privacy-settings",
+          "section": null,
+          "retrieved_at": "2026-11-02T00:00:00Z",
+          "artifact_sha256": null
+        }
+      ],
+      "validation": {
+        "status": "verified",
+        "fixture_ids": ["privacy-adid-disabled"],
+        "tested_contexts": ["win11-x64-standalone"],
+        "reviewed_at": "2026-11-02T00:00:00Z"
+      }
+    },
+    {
+      "schema_version": "1.0.0",
+      "id": "recon.privacy.bing_search",
+      "control_id": "privacy.search.bing",
+      "revision": 1,
+      "title": "Disable Bing web search integration in Windows Start Menu",
+      "description": "Verify Start Menu web search suggestions and Bing queries are disabled.",
+      "rationale": "Prevents local keystrokes entered into the Windows Search box from being dispatched to Microsoft Bing servers.",
+      "category": "privacy_bloat",
+      "dimension": "privacy",
+      "severity": "medium",
+      "weight": 3,
+      "scope": "current_user",
+      "requires_elevation": false,
+      "applicability": { "field": "context.os_family", "op": "in", "value": ["windows11", "windows10"] },
+      "probes": [
+        {
+          "id": "bing_reg",
+          "kind": "registry",
+          "timeout_ms": 1000,
+          "max_age_ms": 5000,
+          "required": true,
+          "hive": "HKCU",
+          "key": "Software\\Policies\\Microsoft\\Windows\\Explorer",
+          "value_name": "DisableSearchBoxSuggestions",
+          "view": "default",
+          "value_type": "REG_DWORD"
+        }
+      ],
+      "evaluation": {
+        "predicate": { "field": "bing_reg.value", "op": "eq", "value": 1 },
+        "evidence_requirement": "configuration",
+        "precedence_id": "policy_priority",
+        "on_missing": "unknown"
+      },
+      "defaults": [],
+      "mappings": [
+        {
+          "profile_id": "recon-privacy-v1",
+          "profile_version": "1.0.0",
+          "requirement_id": "recon.privacy.bing",
+          "source_ref": "recon-privacy",
+          "source_section": "Search",
+          "relationship": "exact",
+          "verified": true,
+          "predicate": { "field": "bing_reg.value", "op": "eq", "value": 1 },
+          "evidence_requirement": "effective",
+          "severity": "medium",
+          "weight": 3
+        }
+      ],
+      "dependencies": [],
+      "remediation": {
+        "recipe_id": "recipe.privacy.disable_bing_search",
+        "mode": "copy_only",
+        "risk": "low",
+        "requires_elevation": false,
+        "restart": "app",
+        "reversible": true,
+        "impact": "Disables web search suggestions in Windows Start Menu. Explorer restart recommended.",
+        "conflicts_with": [],
+        "powershell_script": "New-Item -Path 'HKCU:\\Software\\Policies\\Microsoft\\Windows\\Explorer' -Force | Out-Null; Set-ItemProperty -Path 'HKCU:\\Software\\Policies\\Microsoft\\Windows\\Explorer' -Name 'DisableSearchBoxSuggestions' -Value 1 -Type DWord",
+        "reg_script": "Windows Registry Editor Version 5.00\n\n[HKEY_CURRENT_USER\\Software\\Policies\\Microsoft\\Windows\\Explorer]\n\"DisableSearchBoxSuggestions\"=dword:00000001\n"
+      },
+      "references": [
+        {
+          "id": "recon-privacy",
+          "title": "Start Menu Search Policies",
+          "url": "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-search",
+          "section": null,
+          "retrieved_at": "2026-11-02T00:00:00Z",
+          "artifact_sha256": null
+        }
+      ],
+      "validation": {
+        "status": "verified",
+        "fixture_ids": ["bing-search-off"],
+        "tested_contexts": ["win11-x64-standalone"],
+        "reviewed_at": "2026-11-02T00:00:00Z"
+      }
+    },
+    {
+      "schema_version": "1.0.0",
+      "id": "recon.privacy.tailored_experiences",
+      "control_id": "privacy.tailored.experiences",
+      "revision": 1,
+      "title": "Disable Tailored Experiences with diagnostic data",
+      "description": "Verify personalized recommendations and tips based on diagnostic data are disabled.",
+      "rationale": "Prevents Windows from analyzing apps, settings, and hardware usage to serve personalized promotional content.",
+      "category": "privacy_bloat",
+      "dimension": "privacy",
+      "severity": "low",
+      "weight": 1,
+      "scope": "current_user",
+      "requires_elevation": false,
+      "applicability": { "field": "context.os_family", "op": "in", "value": ["windows11", "windows10"] },
+      "probes": [
+        {
+          "id": "tailored_reg",
+          "kind": "registry",
+          "timeout_ms": 1000,
+          "max_age_ms": 5000,
+          "required": true,
+          "hive": "HKCU",
+          "key": "Software\\Policies\\Microsoft\\Windows\\CloudContent",
+          "value_name": "DisableTailoredExperiencesWithDiagnosticData",
+          "view": "default",
+          "value_type": "REG_DWORD"
+        }
+      ],
+      "evaluation": {
+        "predicate": { "field": "tailored_reg.value", "op": "eq", "value": 1 },
+        "evidence_requirement": "configuration",
+        "precedence_id": "policy_priority",
+        "on_missing": "unknown"
+      },
+      "defaults": [],
+      "mappings": [
+        {
+          "profile_id": "recon-privacy-v1",
+          "profile_version": "1.0.0",
+          "requirement_id": "recon.privacy.tailored",
+          "source_ref": "recon-privacy",
+          "source_section": "Content",
+          "relationship": "exact",
+          "verified": true,
+          "predicate": { "field": "tailored_reg.value", "op": "eq", "value": 1 },
+          "evidence_requirement": "effective",
+          "severity": "low",
+          "weight": 1
+        }
+      ],
+      "dependencies": [],
+      "remediation": {
+        "recipe_id": "recipe.privacy.tailored_exp",
+        "mode": "copy_only",
+        "risk": "low",
+        "requires_elevation": false,
+        "restart": "none",
+        "reversible": true,
+        "impact": "Disables tailored tips and recommendations.",
+        "conflicts_with": [],
+        "powershell_script": "New-Item -Path 'HKCU:\\Software\\Policies\\Microsoft\\Windows\\CloudContent' -Force | Out-Null; Set-ItemProperty -Path 'HKCU:\\Software\\Policies\\Microsoft\\Windows\\CloudContent' -Name 'DisableTailoredExperiencesWithDiagnosticData' -Value 1 -Type DWord",
+        "reg_script": "Windows Registry Editor Version 5.00\n\n[HKEY_CURRENT_USER\\Software\\Policies\\Microsoft\\Windows\\CloudContent]\n\"DisableTailoredExperiencesWithDiagnosticData\"=dword:00000001\n"
+      },
+      "references": [
+        {
+          "id": "recon-privacy",
+          "title": "Cloud Content CSP",
+          "url": "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-cloudcontent",
+          "section": null,
+          "retrieved_at": "2026-11-02T00:00:00Z",
+          "artifact_sha256": null
+        }
+      ],
+      "validation": {
+        "status": "verified",
+        "fixture_ids": ["tailored-exp-off"],
+        "tested_contexts": ["win11-x64-standalone"],
+        "reviewed_at": "2026-11-02T00:00:00Z"
+      }
+    },
+    {
+      "schema_version": "1.0.0",
+      "id": "recon.privacy.cortana",
+      "control_id": "privacy.assist.cortana",
+      "revision": 1,
+      "title": "Ensure Cortana assistant is disabled",
+      "description": "Verify Cortana voice assistant policy AllowCortana is set to 0.",
+      "rationale": "Disabling legacy Cortana voice assistant prevents background audio capture and unnecessary telemetry sync.",
+      "category": "privacy_bloat",
+      "dimension": "privacy",
+      "severity": "low",
+      "weight": 1,
+      "scope": "machine",
+      "requires_elevation": false,
+      "applicability": { "field": "context.os_family", "op": "in", "value": ["windows11", "windows10"] },
+      "probes": [
+        {
+          "id": "cortana_reg",
+          "kind": "registry",
+          "timeout_ms": 1000,
+          "max_age_ms": 5000,
+          "required": true,
+          "hive": "HKLM",
+          "key": "SOFTWARE\\Policies\\Microsoft\\Windows\\Windows Search",
+          "value_name": "AllowCortana",
+          "view": "64",
+          "value_type": "REG_DWORD"
+        }
+      ],
+      "evaluation": {
+        "predicate": { "field": "cortana_reg.value", "op": "eq", "value": 0 },
+        "evidence_requirement": "configuration",
+        "precedence_id": "policy_priority",
+        "on_missing": "unknown"
+      },
+      "defaults": [],
+      "mappings": [
+        {
+          "profile_id": "recon-privacy-v1",
+          "profile_version": "1.0.0",
+          "requirement_id": "recon.privacy.cortana",
+          "source_ref": "recon-privacy",
+          "source_section": "Assistant",
+          "relationship": "exact",
+          "verified": true,
+          "predicate": { "field": "cortana_reg.value", "op": "eq", "value": 0 },
+          "evidence_requirement": "effective",
+          "severity": "low",
+          "weight": 1
+        }
+      ],
+      "dependencies": [],
+      "remediation": {
+        "recipe_id": "recipe.privacy.disable_cortana",
+        "mode": "copy_only",
+        "risk": "low",
+        "requires_elevation": true,
+        "restart": "none",
+        "reversible": true,
+        "impact": "Disables Cortana voice assistant.",
+        "conflicts_with": [],
+        "powershell_script": "New-Item -Path 'HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\Windows Search' -Force | Out-Null; Set-ItemProperty -Path 'HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\Windows Search' -Name 'AllowCortana' -Value 0 -Type DWord",
+        "reg_script": "Windows Registry Editor Version 5.00\n\n[HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Microsoft\\Windows\\Windows Search]\n\"AllowCortana\"=dword:00000000\n"
+      },
+      "references": [
+        {
+          "id": "recon-privacy",
+          "title": "Windows Search Policies",
+          "url": "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-search",
+          "section": null,
+          "retrieved_at": "2026-11-02T00:00:00Z",
+          "artifact_sha256": null
+        }
+      ],
+      "validation": {
+        "status": "verified",
+        "fixture_ids": ["cortana-disabled"],
+        "tested_contexts": ["win11-x64-standalone"],
+        "reviewed_at": "2026-11-02T00:00:00Z"
+      }
+    },
+    {
+      "schema_version": "1.0.0",
+      "id": "recon.privacy.activity_history",
+      "control_id": "privacy.history.activity",
+      "revision": 1,
+      "title": "Ensure Activity History / Timeline tracking is disabled",
+      "description": "Verify PublishUserActivities policy is disabled (0).",
+      "rationale": "Prevents Windows from logging and synchronizing user app sessions, opened documents, and browsing history to cloud services.",
+      "category": "privacy_bloat",
+      "dimension": "privacy",
+      "severity": "medium",
+      "weight": 3,
+      "scope": "machine",
+      "requires_elevation": false,
+      "applicability": { "field": "context.os_family", "op": "in", "value": ["windows11", "windows10"] },
+      "probes": [
+        {
+          "id": "activity_reg",
+          "kind": "registry",
+          "timeout_ms": 1000,
+          "max_age_ms": 5000,
+          "required": true,
+          "hive": "HKLM",
+          "key": "SOFTWARE\\Policies\\Microsoft\\Windows\\System",
+          "value_name": "PublishUserActivities",
+          "view": "64",
+          "value_type": "REG_DWORD"
+        }
+      ],
+      "evaluation": {
+        "predicate": { "field": "activity_reg.value", "op": "eq", "value": 0 },
+        "evidence_requirement": "configuration",
+        "precedence_id": "policy_priority",
+        "on_missing": "unknown"
+      },
+      "defaults": [],
+      "mappings": [
+        {
+          "profile_id": "recon-privacy-v1",
+          "profile_version": "1.0.0",
+          "requirement_id": "recon.privacy.activity",
+          "source_ref": "recon-privacy",
+          "source_section": "Timeline",
+          "relationship": "exact",
+          "verified": true,
+          "predicate": { "field": "activity_reg.value", "op": "eq", "value": 0 },
+          "evidence_requirement": "effective",
+          "severity": "medium",
+          "weight": 3
+        }
+      ],
+      "dependencies": [],
+      "remediation": {
+        "recipe_id": "recipe.privacy.disable_activity_history",
+        "mode": "copy_only",
+        "risk": "low",
+        "requires_elevation": true,
+        "restart": "none",
+        "reversible": true,
+        "impact": "Disables activity timeline publishing.",
+        "conflicts_with": [],
+        "powershell_script": "Set-ItemProperty -Path 'HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\System' -Name 'PublishUserActivities' -Value 0 -Type DWord",
+        "reg_script": "Windows Registry Editor Version 5.00\n\n[HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Microsoft\\Windows\\System]\n\"PublishUserActivities\"=dword:00000000\n"
+      },
+      "references": [
+        {
+          "id": "recon-privacy",
+          "title": "Windows System Policies",
+          "url": "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-system",
+          "section": null,
+          "retrieved_at": "2026-11-02T00:00:00Z",
+          "artifact_sha256": null
+        }
+      ],
+      "validation": {
+        "status": "verified",
+        "fixture_ids": ["activity-history-off"],
+        "tested_contexts": ["win11-x64-standalone"],
+        "reviewed_at": "2026-11-02T00:00:00Z"
+      }
+    },
+    {
+      "schema_version": "1.0.0",
+      "id": "recon.privacy.app_diagnostics",
+      "control_id": "privacy.diagnostics.app",
+      "revision": 1,
+      "title": "Ensure App Diagnostics access for third-party apps is blocked",
+      "description": "Verify LetAppsGetDiagnosticInfo is set to Deny (2).",
+      "rationale": "Prevents installed apps from harvesting diagnostic logs and internal states of other running applications.",
+      "category": "privacy_bloat",
+      "dimension": "privacy",
+      "severity": "medium",
+      "weight": 3,
+      "scope": "machine",
+      "requires_elevation": false,
+      "applicability": { "field": "context.os_family", "op": "in", "value": ["windows11", "windows10"] },
+      "probes": [
+        {
+          "id": "appdiag_reg",
+          "kind": "registry",
+          "timeout_ms": 1000,
+          "max_age_ms": 5000,
+          "required": true,
+          "hive": "HKLM",
+          "key": "SOFTWARE\\Policies\\Microsoft\\Windows\\AppPrivacy",
+          "value_name": "LetAppsGetDiagnosticInfo",
+          "view": "64",
+          "value_type": "REG_DWORD"
+        }
+      ],
+      "evaluation": {
+        "predicate": { "field": "appdiag_reg.value", "op": "eq", "value": 2 },
+        "evidence_requirement": "configuration",
+        "precedence_id": "policy_priority",
+        "on_missing": "unknown"
+      },
+      "defaults": [],
+      "mappings": [
+        {
+          "profile_id": "recon-privacy-v1",
+          "profile_version": "1.0.0",
+          "requirement_id": "recon.privacy.appdiag",
+          "source_ref": "recon-privacy",
+          "source_section": "App Privacy",
+          "relationship": "exact",
+          "verified": true,
+          "predicate": { "field": "appdiag_reg.value", "op": "eq", "value": 2 },
+          "evidence_requirement": "effective",
+          "severity": "medium",
+          "weight": 3
+        }
+      ],
+      "dependencies": [],
+      "remediation": {
+        "recipe_id": "recipe.privacy.deny_app_diag",
+        "mode": "copy_only",
+        "risk": "low",
+        "requires_elevation": true,
+        "restart": "none",
+        "reversible": true,
+        "impact": "Denies third-party apps access to diagnostic info.",
+        "conflicts_with": [],
+        "powershell_script": "New-Item -Path 'HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\AppPrivacy' -Force | Out-Null; Set-ItemProperty -Path 'HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\AppPrivacy' -Name 'LetAppsGetDiagnosticInfo' -Value 2 -Type DWord",
+        "reg_script": "Windows Registry Editor Version 5.00\n\n[HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Microsoft\\Windows\\AppPrivacy]\n\"LetAppsGetDiagnosticInfo\"=dword:00000002\n"
+      },
+      "references": [
+        {
+          "id": "recon-privacy",
+          "title": "App Privacy CSP",
+          "url": "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-appprivacy",
+          "section": null,
+          "retrieved_at": "2026-11-02T00:00:00Z",
+          "artifact_sha256": null
+        }
+      ],
+      "validation": {
+        "status": "verified",
+        "fixture_ids": ["appdiag-denied"],
+        "tested_contexts": ["win11-x64-standalone"],
+        "reviewed_at": "2026-11-02T00:00:00Z"
+      }
+    },
+    {
+      "schema_version": "1.0.0",
+      "id": "recon.privacy.location_tracking",
+      "control_id": "privacy.location.tracking",
+      "revision": 1,
+      "title": "Ensure Windows Location tracking service is restricted",
+      "description": "Verify system-wide location sensors are restricted or denied for untrusted apps.",
+      "rationale": "Prevents background desktop location queries without user awareness or explicit permission.",
+      "category": "privacy_bloat",
+      "dimension": "privacy",
+      "severity": "medium",
+      "weight": 3,
+      "scope": "machine",
+      "requires_elevation": false,
+      "applicability": { "field": "context.os_family", "op": "in", "value": ["windows11", "windows10"] },
+      "probes": [
+        {
+          "id": "loc_reg",
+          "kind": "registry",
+          "timeout_ms": 1000,
+          "max_age_ms": 5000,
+          "required": true,
+          "hive": "HKLM",
+          "key": "SOFTWARE\\Policies\\Microsoft\\Windows\\LocationAndSensors",
+          "value_name": "DisableLocation",
+          "view": "64",
+          "value_type": "REG_DWORD"
+        }
+      ],
+      "evaluation": {
+        "predicate": { "field": "loc_reg.value", "op": "eq", "value": 1 },
+        "evidence_requirement": "configuration",
+        "precedence_id": "policy_priority",
+        "on_missing": "unknown"
+      },
+      "defaults": [],
+      "mappings": [
+        {
+          "profile_id": "recon-privacy-v1",
+          "profile_version": "1.0.0",
+          "requirement_id": "recon.privacy.location",
+          "source_ref": "recon-privacy",
+          "source_section": "Location",
+          "relationship": "exact",
+          "verified": true,
+          "predicate": { "field": "loc_reg.value", "op": "eq", "value": 1 },
+          "evidence_requirement": "effective",
+          "severity": "medium",
+          "weight": 3
+        }
+      ],
+      "dependencies": [],
+      "remediation": {
+        "recipe_id": "recipe.privacy.disable_location",
+        "mode": "copy_only",
+        "risk": "low",
+        "requires_elevation": true,
+        "restart": "none",
+        "reversible": true,
+        "impact": "Disables Windows location sensors system-wide.",
+        "conflicts_with": [],
+        "powershell_script": "New-Item -Path 'HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\LocationAndSensors' -Force | Out-Null; Set-ItemProperty -Path 'HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\LocationAndSensors' -Name 'DisableLocation' -Value 1 -Type DWord",
+        "reg_script": "Windows Registry Editor Version 5.00\n\n[HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Microsoft\\Windows\\LocationAndSensors]\n\"DisableLocation\"=dword:00000001\n"
+      },
+      "references": [
+        {
+          "id": "recon-privacy",
+          "title": "Location and Sensors Policies",
+          "url": "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-location",
+          "section": null,
+          "retrieved_at": "2026-11-02T00:00:00Z",
+          "artifact_sha256": null
+        }
+      ],
+      "validation": {
+        "status": "verified",
+        "fixture_ids": ["location-disabled"],
+        "tested_contexts": ["win11-x64-standalone"],
+        "reviewed_at": "2026-11-02T00:00:00Z"
+      }
+    }
+  ]
+}
