@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from .base import ActionPlanItem, ActionResult, ActionStatus, ActionType
-from .ledger import ReversibleLedger, create_ledger, load_ledger, compute_ledger_hash
+from .ledger import ReversibleLedger, create_ledger, load_ledger, compute_ledger_hash, list_ledgers
 from .safety import check_preflight_safety, PreflightSafetyReport
 from .system_tuning import (
     SystemTuningEngine,
@@ -258,4 +258,9 @@ __all__ = [
     "execute_action_plan",
     "rollback_action_ledger",
     "export_fleet_intune",
+    "list_ledgers",
+    "list_action_ledgers",
 ]
+
+list_action_ledgers = list_ledgers
+

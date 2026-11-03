@@ -42,6 +42,7 @@ from .actions import (
     execute_action_plan,
     rollback_action_ledger,
     export_fleet_intune,
+    list_action_ledgers,
 )
 from .benchmark import (
     BenchmarkReport,
@@ -242,6 +243,11 @@ def _html() -> str:
       <stop offset="0%" stop-color="#9badb1"/>
       <stop offset="100%" stop-color="#cbd5e1"/>
     </linearGradient>
+    <linearGradient id="cmmGradOpt" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#10b981"/>
+      <stop offset="50%" stop-color="#06b6d4"/>
+      <stop offset="100%" stop-color="#3b82f6"/>
+    </linearGradient>
     <g id="cmm-ico-smart">
       <path d="M12 2L14.6 8.4L21 11L14.6 13.6L12 20L9.4 13.6L3 11L9.4 8.4L12 2Z" fill="url(#cmmGradSmart)"/>
       <circle cx="12" cy="11" r="2.5" fill="#ffffff"/>
@@ -290,7 +296,10 @@ def _html() -> str:
     </g>
     <g id="cmm-ico-settings">
       <path d="M12 15a3 3 0 100-6 3 3 0 000 6z" fill="#ffffff"/>
-      <path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 11-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 11-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 11-2.83-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 110-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 112.83-2.83l.06.06a1.65 1.65 0 001.82.33H9a1.65 1.65 0 001-1.51V3a2 2 0 114 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 112.83 2.83l-.06.06a1.65 1.65 0 00-.33 1.82V9a1.65 1.65 0 001.51 1H21a2 2 0 110 4h-.09a1.65 1.65 0 00-1.51 1z" fill="url(#cmmGradSettings)"/>
+      <path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 11-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 11-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 112.83-2.83l.06.06a1.65 1.65 0 001.82.33H9a1.65 1.65 0 001-1.51V3a2 2 0 114 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 112.83 2.83l-.06.06a1.65 1.65 0 00-.33 1.82V9a1.65 1.65 0 001.51 1H21a2 2 0 110 4h-.09a1.65 1.65 0 00-1.51 1z" fill="url(#cmmGradSettings)"/>
+    </g>
+    <g id="cmm-ico-opt">
+      <path d="M13 2L4 14h7l-2 8 9-12h-7l2-8z" fill="url(#cmmGradOpt)"/>
     </g>
   </defs>
 </svg>
@@ -312,6 +321,7 @@ def _html() -> str:
     <button type="button" class="rail-item" data-page="cleanup"><span class="rail-icon"><svg viewBox="0 0 24 24" width="20" height="20"><use href="#cmm-ico-clean"/></svg></span><span>Cleanup</span></button>
     <button type="button" class="rail-item" data-page="protection"><span class="rail-icon"><svg viewBox="0 0 24 24" width="20" height="20"><use href="#cmm-ico-protection"/></svg></span><span>Protection</span></button>
     <button type="button" class="rail-item" data-page="benchmark"><span class="rail-icon"><svg viewBox="0 0 24 24" width="20" height="20"><use href="#cmm-ico-protection"/></svg></span><span>Benchmark</span></button>
+    <button type="button" class="rail-item" data-page="optimizer"><span class="rail-icon"><svg viewBox="0 0 24 24" width="20" height="20"><use href="#cmm-ico-opt"/></svg></span><span>Optimizer</span></button>
     <button type="button" class="rail-item" data-page="performance"><span class="rail-icon"><svg viewBox="0 0 24 24" width="20" height="20"><use href="#cmm-ico-performance"/></svg></span><span>Performance</span></button>
     <span class="rail-label">Manage</span>
     <button type="button" class="rail-item" data-page="applications"><span class="rail-icon"><svg viewBox="0 0 24 24" width="20" height="20"><use href="#cmm-ico-applications"/></svg></span><span>Applications</span></button>
@@ -618,6 +628,7 @@ __CARE_MOTION__
 __SPACE_LENS__
 __CARE_FLOW__
 __BENCHMARK_JS__
+__OPTIMIZER_JS__
 const token=(()=>{const supplied=new URLSearchParams(location.search).get('token')||'';try{if(supplied)sessionStorage.setItem('rs_session',supplied);return supplied||sessionStorage.getItem('rs_session')||'';}catch{return supplied;}})();
 if(token)history.replaceState(null,'',location.pathname+location.hash);
 let REPORT=null,currentView='overview',previousReport=null,pollFailures=0;
@@ -626,9 +637,9 @@ let currentPage='home';
 let iconSerial=0;
 function cmmIcon(name, size=20, extraClass=''){
   const id='care-icon-'+(++iconSerial);
-  const colors={smart:['#ffe6cf','#b7dae1'],clean:['#ffd4bb','#e599aa'],cleanup:['#ffd4bb','#e599aa'],protection:['#bce8e3','#70aaa7'],performance:['#fff0be','#e5b579'],applications:['#dcf2f6','#9ebdc3'],clutter:['#d8edf1','#9ac1c9'],reports:['#c9e4fc','#94b5bb'],ai:['#dbeef2','#a1c2c9'],settings:['#d9e4e6','#98a9ac']};
+  const colors={smart:['#ffe6cf','#b7dae1'],clean:['#ffd4bb','#e599aa'],cleanup:['#ffd4bb','#e599aa'],protection:['#bce8e3','#70aaa7'],performance:['#fff0be','#e5b579'],applications:['#dcf2f6','#9ebdc3'],clutter:['#d8edf1','#9ac1c9'],reports:['#c9e4fc','#94b5bb'],ai:['#dbeef2','#a1c2c9'],settings:['#d9e4e6','#98a9ac'],optimizer:['#bce8e3','#70aaa7'],opt:['#bce8e3','#70aaa7']};
   const [light,dark]=colors[name]||colors.smart;
-  const shapes={smart:'<path d="M32 12l5.5 14.5L52 32l-14.5 5.5L32 52l-5.5-14.5L12 32l14.5-5.5z"/>',clean:'<path d="M13 30a19 19 0 1030-14L32 32z"/><path d="M34 12v16h17A18 18 0 0034 12z"/>',protection:'<path d="M32 10c7 5 12 6 19 7v16c0 12-9 18-19 22C22 51 13 45 13 33V17c7-1 12-2 19-7z"/><path d="M23 32l7 7 12-15" fill="none" stroke="#fff" stroke-width="3"/>',performance:'<path d="M37 9L16 36h14l-3 20 23-30H35z"/>',applications:'<rect x="12" y="12" width="17" height="17" rx="5"/><rect x="35" y="12" width="17" height="17" rx="5"/><rect x="12" y="35" width="17" height="17" rx="5"/><rect x="35" y="35" width="17" height="17" rx="5"/>',clutter:'<path d="M11 18h17l5 6h21v25a5 5 0 01-5 5H16a5 5 0 01-5-5z"/><path d="M15 13h15l5 6h15" fill="none" stroke-width="4"/>',reports:'<rect x="13" y="33" width="9" height="19" rx="3"/><rect x="28" y="23" width="9" height="29" rx="3"/><rect x="43" y="12" width="9" height="40" rx="3"/>',ai:'<path d="M32 10l7 15 15 7-15 7-7 15-7-15-15-7 15-7z"/><circle cx="32" cy="32" r="5" fill="#fff"/>',settings:'<path d="M27 11h10l2 7 7 4 7-1 5 9-5 5v8l-5 9-7-2-7 4-2 6H22l-2-7-7-4-7 1-5-9 5-5v-8l5-9 7 2 7-4z" transform="translate(4 -4) scale(.9)"/><circle cx="32" cy="32" r="8" fill="#4d585a"/>'};
+  const shapes={smart:'<path d="M32 12l5.5 14.5L52 32l-14.5 5.5L32 52l-5.5-14.5L12 32l14.5-5.5z"/>',clean:'<path d="M13 30a19 19 0 1030-14L32 32z"/><path d="M34 12v16h17A18 18 0 0034 12z"/>',protection:'<path d="M32 10c7 5 12 6 19 7v16c0 12-9 18-19 22C22 51 13 45 13 33V17c7-1 12-2 19-7z"/><path d="M23 32l7 7 12-15" fill="none" stroke="#fff" stroke-width="3"/>',performance:'<path d="M37 9L16 36h14l-3 20 23-30H35z"/>',applications:'<rect x="12" y="12" width="17" height="17" rx="5"/><rect x="35" y="12" width="17" height="17" rx="5"/><rect x="12" y="35" width="17" height="17" rx="5"/><rect x="35" y="35" width="17" height="17" rx="5"/>',clutter:'<path d="M11 18h17l5 6h21v25a5 5 0 01-5 5H16a5 5 0 01-5-5z"/><path d="M15 13h15l5 6h15" fill="none" stroke-width="4"/>',reports:'<rect x="13" y="33" width="9" height="19" rx="3"/><rect x="28" y="23" width="9" height="29" rx="3"/><rect x="43" y="12" width="9" height="40" rx="3"/>',ai:'<path d="M32 10l7 15 15 7-15 7-7 15-7-15-15-7 15-7z"/><circle cx="32" cy="32" r="5" fill="#fff"/>',settings:'<path d="M27 11h10l2 7 7 4 7-1 5 9-5 5v8l-5 9-7-2-7 4-2 6H22l-2-7-7-4-7 1-5-9 5-5v-8l5-9 7 2 7-4z" transform="translate(4 -4) scale(.9)"/><circle cx="32" cy="32" r="8" fill="#4d585a"/>',optimizer:'<path d="M37 9L16 36h14l-3 20 23-30H35z"/>',opt:'<path d="M37 9L16 36h14l-3 20 23-30H35z"/>'};
   return `<svg class="cmm-icon ${extraClass}" viewBox="0 0 64 64" width="${size}" height="${size}" aria-hidden="true"><defs><linearGradient id="${id}" x2=".8" y2="1"><stop stop-color="${light}"/><stop offset="1" stop-color="${dark}"/></linearGradient></defs><g fill="url(#${id})" stroke="${light}" stroke-width="1.1" stroke-linejoin="round">${shapes[name==='cleanup'?'clean':name]||shapes.smart}</g></svg>`;
 }
 
@@ -637,6 +648,7 @@ const PAGES={
  cleanup:{title:'Cleanup',icon:cmmIcon('clean',24),description:'Find storage candidates and understand what can be reviewed for cleanup.',views:['cleanup_hub','findings','dirs','files','tooling']},
  protection:{title:'Protection',icon:cmmIcon('protection',24),description:'Inspect publisher signatures, permissions, and persistence evidence.',views:['protection_hub','trust','permissions','startup','services','tasks']},
  benchmark:{title:'Windows Benchmark',icon:cmmIcon('protection',24),description:'Audit and benchmark Windows security posture against CIS, Microsoft SCT, DISA STIG, and Privacy baselines.',views:[]},
+ optimizer:{title:'Action Center & Optimizer',icon:cmmIcon('optimizer',24),description:'Dynamic hardware tuning, Windows debloating, safe service management, and 1-click reversible optimization.',views:[]},
  performance:{title:'Performance',icon:cmmIcon('performance',24),description:'See running processes and what starts with Windows.',views:['performance_hub','processes','startup','services','tasks']},
  applications:{title:'Applications',icon:cmmIcon('applications',24),description:'Explore installed software and the files associated with each application.',views:['applications_hub','apps','ownership']},
  clutter:{title:'My Clutter',icon:cmmIcon('clutter',24),description:'Review exact duplicates, large files, and folders taking up space.',views:['clutter_hub','duplicates','files','dirs']},
@@ -644,6 +656,83 @@ const PAGES={
  ai:{title:'AI Advisor',icon:cmmIcon('ai',24),description:'AI-assisted audit review with intelligent triage, safety warnings, and copyable PowerShell recipes.',views:['ai_review']},
  settings:{title:'Scan settings',icon:cmmIcon('settings',24),description:'Choose a scan root, depth, exclusions, and evidence options.',views:[]}
 };
+
+function getOptimizerDashboardHtml(){
+  return `<div class="optimizer-container">
+    <div class="optimizer-hero">
+      <div class="optimizer-hw-card">
+        <span class="hw-title">Physical Memory</span>
+        <span id="optHwRam" class="hw-val">-- GB RAM</span>
+        <span id="optHwRamSub" class="hw-sub">SvcHost split: --</span>
+      </div>
+      <div class="optimizer-hw-card">
+        <span class="hw-title">Form Factor</span>
+        <span id="optHwFormFactor" class="hw-val">--</span>
+        <span id="optHwFormFactorSub" class="hw-sub">--</span>
+      </div>
+      <div class="optimizer-hw-card">
+        <span class="hw-title">Storage Drive</span>
+        <span id="optHwDrive" class="hw-val">--</span>
+        <span class="hw-sub">Pagefile dynamic calculation</span>
+      </div>
+      <div class="optimizer-hw-card">
+        <span class="hw-title">Safety Status</span>
+        <span id="optHwSafety" class="hw-val">Checking...</span>
+        <span class="hw-sub">Restore Point &amp; Inverse Ledger</span>
+      </div>
+    </div>
+
+    <div class="optimizer-toolbar">
+      <div class="optimizer-toolbar-group">
+        <div class="optimizer-pill-group">
+          <button type="button" class="optimizer-pill active" data-category="all">All <span id="optCount_all"></span></button>
+          <button type="button" class="optimizer-pill" data-category="system_tuning">Tuning <span id="optCount_system_tuning"></span></button>
+          <button type="button" class="optimizer-pill" data-category="services">Services <span id="optCount_services"></span></button>
+          <button type="button" class="optimizer-pill" data-category="debloat_registry">Debloat &amp; Privacy <span id="optCount_debloat_registry"></span></button>
+          <button type="button" class="optimizer-pill" data-category="disk_cleanup">Disk Cleanup <span id="optCount_disk_cleanup"></span></button>
+        </div>
+        <input type="text" id="optimizerSearchInput" class="optimizer-search" placeholder="Search optimizations...">
+      </div>
+
+      <div class="optimizer-toolbar-group">
+        <button type="button" id="optimizerSimulateBtn" class="secondary" style="font-size:11px;">
+          ✦ Simulate (Dry-Run)
+        </button>
+        <button type="button" id="optimizerApplyBtn" class="primary" style="font-size:11px;font-weight:700;">
+          ⚡ Apply Selected
+        </button>
+        <button type="button" id="optimizerRollbackBtn" class="secondary" style="font-size:11px;">
+          ↺ Rollback History
+        </button>
+        <button type="button" id="optimizerExportBtn" class="secondary" style="font-size:11px;">
+          📦 Export Intune ZIP
+        </button>
+      </div>
+    </div>
+
+    <div class="optimizer-table-wrap">
+      <div class="optimizer-table-header">
+        <div style="display:flex;align-items:center;gap:10px;">
+          <input type="checkbox" id="optimizerSelectAllCheck" class="optimizer-checkbox" checked>
+          <span style="font-weight:600;">Optimization Action</span>
+        </div>
+        <div id="optSelectedCounter">-- selected</div>
+      </div>
+      <div id="optimizerList" class="optimizer-list">
+        <div style="padding:28px;text-align:center;color:var(--text-dim);">Loading action plan...</div>
+      </div>
+    </div>
+
+    <div id="optimizerDrawerBackdrop" class="optimizer-drawer-backdrop" onclick="window.OptimizerUI.closeDrawer()"></div>
+    <div id="optimizerDrawer" class="optimizer-drawer">
+      <div class="optimizer-drawer-header">
+        <h3 id="optimizerDrawerTitle">Action Details</h3>
+        <button type="button" class="optimizer-close-btn" onclick="window.OptimizerUI.closeDrawer()">&times;</button>
+      </div>
+      <div id="optimizerDrawerContent"></div>
+    </div>
+  </div>`;
+}
 
 function getBenchmarkDashboardHtml(){
   return `<div class="benchmark-container">
@@ -1071,8 +1160,8 @@ function applyPage(name,updateHistory=true){
   $('#scopeSummary').textContent=$('#root').value+' · '+$('#profile').value+' audit';
   const intro=$('#moduleIntro');
   intro.classList.toggle('hidden',name==='home'||name==='settings');
-  intro.innerHTML=`<section class="module-banner"><span class="module-symbol">${careArtwork(name==='benchmark'?'protection':name)}</span><div><h2>${page.title}</h2><p>${page.description}</p></div><button type="button" class="secondary" onclick="navigatePage('settings')">Configure scan</button></section>${name==='benchmark'?getBenchmarkDashboardHtml():(!REPORT?(name==='ai'?getPreScanHub(name):moduleWelcome(name)):'')}`;
-  $('#summary').classList.toggle('hidden',!REPORT||name==='settings'||name==='home'||name==='benchmark');
+  intro.innerHTML=`<section class="module-banner"><span class="module-symbol">${careArtwork(name==='benchmark'?'protection':name)}</span><div><h2>${page.title}</h2><p>${page.description}</p></div><button type="button" class="secondary" onclick="navigatePage('settings')">Configure scan</button></section>${name==='benchmark'?getBenchmarkDashboardHtml():(name==='optimizer'?getOptimizerDashboardHtml():(!REPORT?(name==='ai'?getPreScanHub(name):moduleWelcome(name)):''))}`;
+  $('#summary').classList.toggle('hidden',!REPORT||name==='settings'||name==='home'||name==='benchmark'||name==='optimizer');
   $$('.tab').forEach(el=>el.classList.toggle('hidden',!page.views.includes(el.dataset.view)));
   const guided=CareFlow.enterPage(name);
   if(REPORT&&page.views.length&&name!=='home'&&!guided)switchTab(page.views[0],false);
@@ -1080,6 +1169,7 @@ function applyPage(name,updateHistory=true){
   else if(name==='home')$('.advanced').open=false;
   if(name==='performance') setTimeout(() => loadDebloatTweaks(true), 50);
   if(name==='benchmark') setTimeout(() => { if (window.BenchmarkUI) window.BenchmarkUI.init(); }, 30);
+  if(name==='optimizer') setTimeout(() => { if (window.OptimizerUI) window.OptimizerUI.init(); }, 30);
   if(updateHistory&&location.hash!=='#'+name)history.pushState(null,'','#'+name);
 
   window.scrollTo({top:0,behavior:'instant'});
@@ -3817,7 +3907,7 @@ poll();
 loadDetectedCLIs();
 </script>
 </body>
-</html>'''.replace("__PROFILES__", profiles).replace("__VERSION__", __version__).replace("__CARE_CSS__", "\n".join(files("reconspace").joinpath("assets", name).read_text(encoding="utf-8") for name in ("care.css", "experience.css", "care-flow.css", "benchmark.css"))).replace("__CARE_MOTION__", files("reconspace").joinpath("assets/care-motion.js").read_text(encoding="utf-8")).replace("__SPACE_LENS__", files("reconspace").joinpath("assets/space-lens.js").read_text(encoding="utf-8")).replace("__CARE_FLOW__", files("reconspace").joinpath("assets/care-flow.js").read_text(encoding="utf-8")).replace("__BENCHMARK_JS__", files("reconspace").joinpath("assets/benchmark.js").read_text(encoding="utf-8"))
+</html>'''.replace("__PROFILES__", profiles).replace("__VERSION__", __version__).replace("__CARE_CSS__", "\n".join(files("reconspace").joinpath("assets", name).read_text(encoding="utf-8") for name in ("care.css", "experience.css", "care-flow.css", "benchmark.css", "optimizer.css"))).replace("__CARE_MOTION__", files("reconspace").joinpath("assets/care-motion.js").read_text(encoding="utf-8")).replace("__SPACE_LENS__", files("reconspace").joinpath("assets/space-lens.js").read_text(encoding="utf-8")).replace("__CARE_FLOW__", files("reconspace").joinpath("assets/care-flow.js").read_text(encoding="utf-8")).replace("__BENCHMARK_JS__", files("reconspace").joinpath("assets/benchmark.js").read_text(encoding="utf-8")).replace("__OPTIMIZER_JS__", files("reconspace").joinpath("assets/optimizer.js").read_text(encoding="utf-8"))
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -3965,6 +4055,10 @@ class Handler(BaseHTTPRequestHandler):
         if parsed.path == "/api/actions/plan":
             plan = build_action_plan()
             self._send_json(plan)
+            return
+        if parsed.path == "/api/actions/ledgers":
+            ledgers = list_action_ledgers()
+            self._send_json({"ok": True, "ledgers": ledgers})
             return
         if parsed.path == "/api/actions/export-intune":
             import tempfile, time

@@ -99,19 +99,33 @@ def test_webapp_actions_endpoints_integration():
         assert "manifest_sha256" in plan
         assert len(plan["items"]) > 0
 
-        # 3. Dry run execution via API
+        # 3. Dry run execution via API (/api/actions/execute and /api/actions/apply)
         exec_payload = {
             "plan": plan,
             "dry_run": True,
             "confirm": False,
             "approved_ids": [plan["items"][0]["id"]],
         }
-        status, exec_body = req("/api/actions/execute", method="POST", body=exec_payload)
+        status, exec_body = req("/api/actions/apply", method="POST", body=exec_payload)
         assert status == 200
         exec_data = json.loads(exec_body)
         assert exec_data["success"] is True
         assert exec_data["dry_run"] is True
         assert len(exec_data["actions"]) == 1
+
+        # 4. Query action ledgers list
+        status, ledgers_body = req("/api/actions/ledgers")
+        assert status == 200
+        ledgers_data = json.loads(ledgers_body)
+        assert ledgers_data.get("ok") is True
+        assert isinstance(ledgers_data.get("ledgers"), list)
+
+        # 5. UI HTML contains optimizer
+        status, html_body = req("/", method="GET")
+        assert status == 200
+        assert "optimizer-container" in html_body
+        assert "OptimizerUI" in html_body
+
     finally:
         server.shutdown()
         server.server_close()

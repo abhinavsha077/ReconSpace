@@ -234,7 +234,7 @@
     const content = document.getElementById('optimizerDrawerContent');
     content.innerHTML = `<div style="color:var(--text-dim);padding:10px;">Simulating changes across ${selectedIds.size} approved items...</div>`;
 
-    apiFetch('/api/actions/execute', {
+    apiFetch('/api/actions/apply', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -274,7 +274,7 @@
       </div>
     `;
 
-    apiFetch('/api/actions/execute', {
+    apiFetch('/api/actions/apply', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
