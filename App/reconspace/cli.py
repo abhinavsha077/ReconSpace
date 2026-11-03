@@ -5,6 +5,12 @@ import json
 import sys
 from pathlib import Path
 
+from .actions import (
+    build_action_plan,
+    execute_action_plan,
+    rollback_action_ledger,
+    export_fleet_intune,
+)
 from .ai_advisor import (
     AIProviderConfig,
     ai_review_to_json,
@@ -197,6 +203,16 @@ def _main() -> None:
     ai_p.add_argument("--json", action="store_true", help="Output structured recommendations as JSON")
     ai_p.add_argument("--output", help="Optional path to write output (Markdown or JSON)")
 
+    
+    opt_p = sub.add_parser("optimize", help="Generate or execute hardware-aware system optimizations and debloat")
+    opt_p.add_argument("--dry-run", action="store_true", default=False, help="Simulate optimization actions without modifying system")
+    opt_p.add_argument("--confirm", action="store_true", default=False, help="Explicit confirmation to execute optimization actions")
+    opt_p.add_argument("--rollback", default="", help="Rollback previously applied actions using a signed ledger ID or path")
+    opt_p.add_argument("--export-intune", default="", help="Export standalone Intune Proactive Remediation ZIP package")
+    opt_p.add_argument("--items", default="", help="Comma-separated action IDs to execute (default: all)")
+    opt_p.add_argument("--json", action="store_true", help="Output result as JSON")
+    opt_p.add_argument("--output", help="Write JSON output to file")
+
     args = parser.parse_args()
     if (
         args.command == "scan"
@@ -207,6 +223,51 @@ def _main() -> None:
         parser.error("--duplicate-max-mb must be greater than or equal to --duplicate-min-mb")
     if args.command in {None, "serve"}:
         serve("127.0.0.1", getattr(args, "port", 8765), not getattr(args, "no_browser", False))
+        return
+
+    
+    if args.command == "optimize":
+        if args.export_intune:
+            out_zip = Path(args.export_intune)
+            export_fleet_intune(out_zip)
+            print(f"Intune remediation pack exported to: {out_zip}")
+            return
+
+        if args.rollback:
+            res = rollback_action_ledger(args.rollback)
+            out_str = json.dumps(res, indent=2, ensure_ascii=False)
+            if args.output:
+                _write_requested(args.output, out_str)
+            else:
+                print(out_str)
+            return
+
+        plan = build_action_plan()
+        if not args.confirm and not args.dry_run:
+            # Plan only mode
+            if args.json:
+                out_str = json.dumps(plan, indent=2, ensure_ascii=False)
+            else:
+                out_str = f"ReconSpace Action Plan (v{plan.get('version')}) - {len(plan.get('items', []))} items ready.\nUse --dry-run or --confirm to execute."
+            if args.output:
+                _write_requested(args.output, out_str)
+            else:
+                print(out_str)
+            return
+
+        approved = [x.strip() for x in args.items.split(",") if x.strip()] if args.items else None
+        res = execute_action_plan(
+            plan,
+            dry_run=args.dry_run or not args.confirm,
+            confirm=args.confirm,
+            approved_ids=approved,
+            create_restore_point=args.confirm,
+        )
+        out_str = json.dumps(res, indent=2, ensure_ascii=False)
+        if args.output:
+            _write_requested(args.output, out_str)
+        else:
+            print(out_str)
         return
 
     if args.command == "doctor":

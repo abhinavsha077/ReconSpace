@@ -263,3 +263,78 @@ def protect_active_process_paths(findings: list[Finding], processes: Iterable[Pr
         "protected_reclaimable_bytes": before_bytes,
         "policy": "Candidates containing a currently running executable are not counted as reclaimable.",
     }
+
+
+
+SYSTEM_DIRECTORY_EXCLUSIONS = {
+    "microsoft", "windows", "packages", "temp", "crashdumps", "d3dscache",
+    "deliveryoptimization", "wer", "system volume information", "package cache",
+    "microsoft corporation", "windows defender", "windows defender advanced threat protection",
+    "nvidia", "nvidia corporation", "amd", "intel", "apple computer",
+    "connecteddevicesplatform", "crypto", "identitynexus", "systemcertificates",
+}
+
+
+def find_orphaned_application_leftovers(
+    applications: Iterable[ApplicationRecord],
+    directory_sizes: dict[str, int],
+    scan_roots: list[str] | None = None,
+    min_size_bytes: int = 10 * 1024 * 1024,
+) -> list[dict[str, Any]]:
+    """Scan AppData / ProgramData for residual directories left by uninstalled software.
+
+    Correlates directory names against active installed software tokens.
+    Directories with zero matching applications, services, or system ownership are surfaced.
+    """
+    if scan_roots is None:
+        scan_roots = []
+        for env_k in ("LOCALAPPDATA", "APPDATA", "PROGRAMDATA"):
+            val = os.environ.get(env_k)
+            if val and os.path.exists(val):
+                scan_roots.append(val)
+
+    app_tokens: set[str] = set()
+    for app in applications:
+        app_tokens.update(_tokens(app.name, app.publisher or "", app.install_location or ""))
+
+    norm_roots = [_norm(r) for r in scan_roots if r]
+    leftovers: list[dict[str, Any]] = []
+
+    for path, size in directory_sizes.items():
+        if size < min_size_bytes:
+            continue
+        norm_path = _norm(path)
+        matching_root = None
+        for r in norm_roots:
+            if _is_descendant_or_same(norm_path, r) and norm_path != r:
+                matching_root = r
+                break
+        if not matching_root:
+            continue
+
+        rel = os.path.relpath(norm_path, matching_root)
+        parts = rel.split(os.sep)
+        if len(parts) > 2:
+            continue
+
+        folder_name = parts[0].casefold()
+        if folder_name in SYSTEM_DIRECTORY_EXCLUSIONS or parts[-1].casefold() in SYSTEM_DIRECTORY_EXCLUSIONS:
+            continue
+
+        dir_tokens = _tokens(rel)
+        if dir_tokens & app_tokens:
+            continue
+
+        leftovers.append({
+            "path": path,
+            "name": os.path.basename(path),
+            "size_bytes": size,
+            "root_path": matching_root,
+            "disposition": "probably_safe_cleanup",
+            "risk": "low",
+            "confidence": "medium",
+            "reason": f"Orphaned residual storage under {os.path.basename(matching_root)} with no corresponding installed application.",
+        })
+
+    leftovers.sort(key=lambda x: x["size_bytes"], reverse=True)
+    return leftovers

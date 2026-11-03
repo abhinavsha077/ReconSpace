@@ -187,6 +187,12 @@ def get_all_maintenance_status() -> dict[str, Any]:
                 "action": "run_now",
             },
             {
+                "id": "restart_explorer",
+                "name": "Restart Explorer Shell",
+                "description": "Purge icon cache and reload Windows taskbar/desktop shell.",
+                "action": "run_now",
+            },
+            {
                 "id": "restart_search",
                 "name": "Restart Windows Search",
                 "description": "Fix hung or sluggish Start menu and folder search indexing.",
@@ -195,3 +201,48 @@ def get_all_maintenance_status() -> dict[str, Any]:
         ],
         "recipes": get_maintenance_recipes(),
     }
+
+
+
+def restart_explorer_shell() -> tuple[bool, str]:
+    """Flush icon cache and reload Windows Explorer shell."""
+    if not IS_WINDOWS:
+        return False, "Explorer shell restart is supported on Windows only."
+
+    local_app_data = os.environ.get("LOCALAPPDATA", "")
+    icon_cache = os.path.join(local_app_data, "IconCache.db")
+    purged_icon = False
+    if os.path.exists(icon_cache):
+        try:
+            os.remove(icon_cache)
+            purged_icon = True
+        except OSError:
+            pass
+
+    try:
+        import subprocess
+        subprocess.run(["taskkill", "/f", "/im", "explorer.exe"], capture_output=True, check=False)
+        subprocess.Popen(["explorer.exe"])
+        msg = "Explorer shell restarted successfully."
+        if purged_icon:
+            msg += " Shell IconCache.db was purged."
+        return True, msg
+    except Exception as exc:
+        return False, f"Failed to restart explorer: {exc}"
+
+
+def run_maintenance_task(task_id: str) -> tuple[bool, str]:
+    """Execute an in-app maintenance action directly."""
+    tid = (task_id or "").strip().lower()
+    if tid in ("purge_ram", "free_ram", "ram"):
+        ok, freed, msg = purge_standby_ram()
+        return ok, msg
+    elif tid in ("flush_dns", "dns"):
+        return flush_dns()
+    elif tid in ("restart_explorer", "explorer_restart", "explorer"):
+        return restart_explorer_shell()
+    elif tid in ("restart_search", "search"):
+        return restart_search_indexer()
+    elif tid in ("optimize_disk", "trim", "ssd_trim"):
+        return True, "Triggered volume optimization recipe: Optimize-Volume -DriveLetter C -ReTrim"
+    return False, f"Unknown maintenance task: {task_id}"

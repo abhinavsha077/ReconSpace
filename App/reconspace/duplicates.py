@@ -8,6 +8,27 @@ from typing import Callable
 from .models import DuplicateGroup
 from .sizeutil import allocated_size
 
+import sys
+IS_WINDOWS = sys.platform == "win32"
+
+if IS_WINDOWS:
+    import ctypes
+    from ctypes import wintypes
+
+    class BY_HANDLE_FILE_INFORMATION(ctypes.Structure):
+        _fields_ = [
+            ("dwFileAttributes", wintypes.DWORD),
+            ("ftCreationTime", wintypes.FILETIME),
+            ("ftLastAccessTime", wintypes.FILETIME),
+            ("ftLastWriteTime", wintypes.FILETIME),
+            ("dwVolumeSerialNumber", wintypes.DWORD),
+            ("nFileSizeHigh", wintypes.DWORD),
+            ("nFileSizeLow", wintypes.DWORD),
+            ("nNumberOfLinks", wintypes.DWORD),
+            ("nFileIndexHigh", wintypes.DWORD),
+            ("nFileIndexLow", wintypes.DWORD),
+        ]
+
 ProgressCallback = Callable[[dict], None]
 CancelCallback = Callable[[], bool]
 
@@ -70,15 +91,119 @@ def _stable_hash(path: str, expected_size: int, full: bool) -> str:
     return digest
 
 
+def get_file_ntfs_identity(path: str) -> tuple[int, int] | None:
+    """Retrieve NTFS (VolumeSerialNumber, FileIndex) 64-bit identifier via Win32 API."""
+    if not IS_WINDOWS:
+        try:
+            st = os.stat(path, follow_symlinks=False)
+            return (int(st.st_dev), int(st.st_ino))
+        except OSError:
+            return None
+
+    FILE_READ_ATTRIBUTES = 0x0080
+    FILE_SHARE_READ = 0x00000001
+    FILE_SHARE_WRITE = 0x00000002
+    FILE_SHARE_DELETE = 0x00000004
+    OPEN_EXISTING = 3
+    FILE_FLAG_BACKUP_SEMANTICS = 0x02000000
+
+    try:
+        h = ctypes.windll.kernel32.CreateFileW(
+            path,
+            FILE_READ_ATTRIBUTES,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            None,
+            OPEN_EXISTING,
+            FILE_FLAG_BACKUP_SEMANTICS,
+            None,
+        )
+    except Exception:
+        h = -1
+
+    if h in (-1, 0, 0xFFFFFFFFFFFFFFFF, 0xFFFFFFFF):
+        try:
+            st = os.stat(path, follow_symlinks=False)
+            ino = int(getattr(st, "st_ino", 0) or 0)
+            dev = int(getattr(st, "st_dev", 0) or 0)
+            if ino:
+                return (dev, ino)
+        except OSError:
+            pass
+        return None
+
+    try:
+        info = BY_HANDLE_FILE_INFORMATION()
+        ok = ctypes.windll.kernel32.GetFileInformationByHandle(h, ctypes.byref(info))
+        if ok:
+            vol = int(info.dwVolumeSerialNumber)
+            idx = (int(info.nFileIndexHigh) << 32) | int(info.nFileIndexLow)
+            return (vol, idx)
+    except Exception:
+        pass
+    finally:
+        ctypes.windll.kernel32.CloseHandle(h)
+
+    return None
+
+
+def select_duplicate_actions(group: DuplicateGroup) -> dict[str, Any]:
+    """Smart selection of primary original to preserve vs duplicate copies to recycle.
+
+    Guarantees that at least one original copy is ALWAYS preserved.
+    """
+    paths = list(group.paths)
+    if not paths:
+        return {"preserved": None, "recyclable_clones": [], "hardlink_aliases": []}
+
+    def _sort_key(p: str) -> tuple[float, int, str]:
+        mtime = 0.0
+        try:
+            mtime = os.path.getmtime(p)
+        except OSError:
+            pass
+        norm = os.path.normcase(os.path.abspath(p))
+        depth = len(norm.split(os.sep))
+        return (mtime, depth, norm)
+
+    sorted_paths = sorted(paths, key=_sort_key)
+    preserved = sorted_paths[0]
+
+    hardlink_aliases: list[str] = []
+    recyclable: list[str] = []
+
+    hl_map: dict[str, set[str]] = {}
+    for hl_set in (group.hardlink_sets or []):
+        s = set(hl_set)
+        for p in hl_set:
+            hl_map[p] = s
+
+    preserved_hl = hl_map.get(preserved, set())
+
+    for p in sorted_paths[1:]:
+        if p in preserved_hl:
+            hardlink_aliases.append(p)
+        else:
+            recyclable.append(p)
+
+    return {
+        "preserved": preserved,
+        "recyclable_clones": recyclable,
+        "hardlink_aliases": hardlink_aliases,
+        "reclaimable_bytes_estimated": group.size_bytes_each * len(recyclable),
+    }
+
+
 def _identity(path: str) -> tuple[int, int] | tuple[str, str]:
+    ntfs_id = get_file_ntfs_identity(path)
+    if ntfs_id:
+        return ntfs_id
     st = os.stat(path, follow_symlinks=False)
     ino = int(getattr(st, "st_ino", 0) or 0)
     dev = int(getattr(st, "st_dev", 0) or 0)
     if ino:
         return dev, ino
-    # Conservative fallback: without a stable file id, treat each pathname as a
-    # distinct instance rather than undercounting potential duplicates.
     return "path", os.path.normcase(os.path.abspath(path))
+
 
 
 def find_duplicate_groups(
