@@ -111,13 +111,13 @@ def resolve_category_group(category: str) -> str:
         return "privacy_permissions"
     if any(k in cat for k in ("maintenance", "dns", "flush", "sfc", "ram", "memory pressure")):
         return "system_maintenance"
-    if any(k in cat for k in ("ai", "ml", "model", "huggingface", "torch", "ollama", "comfyui")):
+    if any(k in cat for k in ("ai", "ml", "model", "huggingface", "torch", "ollama", "comfyui", "claude")):
         return "ai_ml"
     if any(k in cat for k in ("virtual", "vm", "emulator", "container", "wsl", "docker", "hyper-v")):
         return "virtualization"
     if any(k in cat for k in ("pip", "npm", "yarn", "pnpm", "cargo", "gradle", "nuget", "maven", "node_modules", "rust_target", "python_venv", "developer", "build", "ide", "package manager")):
         return "dev_build"
-    if any(k in cat for k in ("application cache", "app cache", "browser", "electron", "spotify", "discord", "slack", "teams", "shader", "d3d", "glcache", "dxcache")):
+    if any(k in cat for k in ("application cache", "app cache", "browser", "electron", "spotify", "discord", "slack", "teams", "shader", "d3d", "glcache", "dxcache", "directx", "nv_cache", "vkcache")):
         return "browser_app"
     if any(k in cat for k in ("installer", "application", "store", "msix", "appx", "runtime", "download", "steam", "epic")):
         return "apps_installers"
@@ -466,6 +466,18 @@ def build_findings(
              "The NVIDIA driver caches OpenGL shader data.", "Regenerable; close GPU-heavy apps before any later cleanup.", "Applications may rebuild cache data on next launch.", ["gaming", "GPU"]),
             (r"AMD\DxCache", "AMD DirectX shader cache", "GPU shader cache", "probably_safe_cleanup", "low", 1.0,
              "AMD graphics software caches compiled shader data.", "Regenerable; use driver/Windows-supported cache cleanup where available.", "Applications may rebuild cache data and temporarily stutter.", ["gaming", "GPU"]),
+            (r"NVIDIA Corporation\NV_Cache", "NVIDIA legacy shader cache", "GPU shader cache", "probably_safe_cleanup", "low", 1.0,
+             "The NVIDIA driver stores legacy compiled shader binaries here.", "Regenerable; safe to remove.", "Applications may recompile shaders on launch.", ["gaming", "GPU"]),
+            (r"AMD\DxcCache", "AMD DXC shader cache", "GPU shader cache", "probably_safe_cleanup", "low", 1.0,
+             "AMD DirectX compiler shader cache.", "Regenerable; safe to remove.", "Applications may recompile shaders on launch.", ["gaming", "GPU"]),
+            (r"AMD\GLCache", "AMD OpenGL shader cache", "GPU shader cache", "probably_safe_cleanup", "low", 1.0,
+             "AMD OpenGL shader cache.", "Regenerable; safe to remove.", "Applications may recompile shaders on launch.", ["gaming", "GPU"]),
+            (r"AMD\VkCache", "AMD Vulkan shader cache", "GPU shader cache", "probably_safe_cleanup", "low", 1.0,
+             "AMD Vulkan API pipeline shader cache.", "Regenerable; safe to remove.", "Applications may recompile shaders on launch.", ["gaming", "GPU"]),
+            (r"Intel\ShaderCache", "Intel GPU shader cache", "GPU shader cache", "probably_safe_cleanup", "low", 1.0,
+             "Intel integrated and Arc GPU shader cache.", "Regenerable; safe to remove.", "Applications may recompile shaders on launch.", ["gaming", "GPU"]),
+            (r"Intel\D3DSCache", "Intel Direct3D shader cache", "GPU shader cache", "probably_safe_cleanup", "low", 1.0,
+             "Intel Direct3D shader cache.", "Regenerable; safe to remove.", "Applications may recompile shaders on launch.", ["gaming", "GPU"]),
         ]
         for rel, title, cat, disp, risk, fraction, why, rec, removal_risk, related in local_rules:
             _add_folder_finding(
