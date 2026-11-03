@@ -235,6 +235,7 @@ const CareFlow=(()=>{
         `:''}
         <div class="flow-primary" style="justify-content:center;margin-top:20px">
           <button onclick="CareFlow.review('${category}')">Return to Review</button>
+          <button class="secondary" onclick="fetch('/api/action/open-recycle-bin', {method:'POST', headers:{'X-ReconSpace-Token':sessionToken, 'Content-Type':'application/json'}, body:'{}'}).catch(e=>console.error(e))">Open Recycle Bin</button>
           <button class="secondary" onclick="navigatePage('home')">Back to Home</button>
         </div>
       </section>`;

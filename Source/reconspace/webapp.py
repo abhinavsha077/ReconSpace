@@ -37,6 +37,22 @@ from .maintenance import (
 from .duplicates import DuplicateScanCancelled
 from .engine import AuditConfig, PROFILE_DEFAULTS, run_audit
 from .scanner import ScanCancelled
+from .actions import (
+    build_action_plan,
+    execute_action_plan,
+    rollback_action_ledger,
+    export_fleet_intune,
+)
+from .benchmark import (
+    BenchmarkReport,
+    build_remediation_plan,
+    export_findings_csv,
+    export_report_html,
+    export_report_json,
+    get_catalog_manifests,
+    get_profile_manifest,
+    run_benchmark_audit,
+)
 
 
 def _scope_contains(root: str, candidate: str) -> bool:
@@ -67,7 +83,7 @@ def _scope_equal_or_contains(root: str, candidate: str) -> bool:
 
 class AuditState:
     def __init__(self) -> None:
-        self.lock = threading.Lock()
+        self.lock = threading.RLock()
         self.running = False
         self.progress: dict = {"phase": "idle"}
         self.report: dict | None = None
@@ -87,6 +103,33 @@ class AuditState:
 STATE = AuditState()
 TOKEN = secrets.token_urlsafe(24)
 EXECUTE_CLEANUP_ROUTE = "/api/execute-cleanup"
+
+
+class BenchmarkState:
+    def __init__(self) -> None:
+        self.lock = threading.RLock()
+        self.running = False
+        self.progress: dict = {"phase": "idle"}
+        self.report: dict | None = None
+        self.reports_history: dict[str, dict] = {}
+        self.plans: dict[str, dict] = {}
+        self.error: str = ""
+        self.scan_id: str | None = None
+        self.cancel_event = threading.Event()
+
+    def snapshot(self) -> dict:
+        with self.lock:
+            return {
+                "running": self.running,
+                "progress": dict(self.progress),
+                "has_report": self.report is not None,
+                "current_report_id": self.report.get("report_id") if self.report else None,
+                "error": self.error,
+                "scan_id": self.scan_id,
+            }
+
+
+BENCHMARK_STATE = BenchmarkState()
 
 
 def _reject_json_constant(value: str) -> None:
@@ -268,6 +311,7 @@ def _html() -> str:
     <button type="button" class="rail-item active" data-page="home"><span class="rail-icon"><svg viewBox="0 0 24 24" width="20" height="20"><use href="#cmm-ico-smart"/></svg></span><span>Smart Audit</span></button>
     <button type="button" class="rail-item" data-page="cleanup"><span class="rail-icon"><svg viewBox="0 0 24 24" width="20" height="20"><use href="#cmm-ico-clean"/></svg></span><span>Cleanup</span></button>
     <button type="button" class="rail-item" data-page="protection"><span class="rail-icon"><svg viewBox="0 0 24 24" width="20" height="20"><use href="#cmm-ico-protection"/></svg></span><span>Protection</span></button>
+    <button type="button" class="rail-item" data-page="benchmark"><span class="rail-icon"><svg viewBox="0 0 24 24" width="20" height="20"><use href="#cmm-ico-protection"/></svg></span><span>Benchmark</span></button>
     <button type="button" class="rail-item" data-page="performance"><span class="rail-icon"><svg viewBox="0 0 24 24" width="20" height="20"><use href="#cmm-ico-performance"/></svg></span><span>Performance</span></button>
     <span class="rail-label">Manage</span>
     <button type="button" class="rail-item" data-page="applications"><span class="rail-icon"><svg viewBox="0 0 24 24" width="20" height="20"><use href="#cmm-ico-applications"/></svg></span><span>Applications</span></button>
@@ -573,6 +617,7 @@ const PROFILE_DEFAULTS=__PROFILES__;
 __CARE_MOTION__
 __SPACE_LENS__
 __CARE_FLOW__
+__BENCHMARK_JS__
 const token=(()=>{const supplied=new URLSearchParams(location.search).get('token')||'';try{if(supplied)sessionStorage.setItem('rs_session',supplied);return supplied||sessionStorage.getItem('rs_session')||'';}catch{return supplied;}})();
 if(token)history.replaceState(null,'',location.pathname+location.hash);
 let REPORT=null,currentView='overview',previousReport=null,pollFailures=0;
@@ -591,6 +636,7 @@ const PAGES={
  home:{title:'Smart Audit',icon:cmmIcon('smart',24),description:'A clear picture of your PC, in one scan.',views:['overview','ai_review','plan','health']},
  cleanup:{title:'Cleanup',icon:cmmIcon('clean',24),description:'Find storage candidates and understand what can be reviewed for cleanup.',views:['cleanup_hub','findings','dirs','files','tooling']},
  protection:{title:'Protection',icon:cmmIcon('protection',24),description:'Inspect publisher signatures, permissions, and persistence evidence.',views:['protection_hub','trust','permissions','startup','services','tasks']},
+ benchmark:{title:'Windows Benchmark',icon:cmmIcon('protection',24),description:'Audit and benchmark Windows security posture against CIS, Microsoft SCT, DISA STIG, and Privacy baselines.',views:[]},
  performance:{title:'Performance',icon:cmmIcon('performance',24),description:'See running processes and what starts with Windows.',views:['performance_hub','processes','startup','services','tasks']},
  applications:{title:'Applications',icon:cmmIcon('applications',24),description:'Explore installed software and the files associated with each application.',views:['applications_hub','apps','ownership']},
  clutter:{title:'My Clutter',icon:cmmIcon('clutter',24),description:'Review exact duplicates, large files, and folders taking up space.',views:['clutter_hub','duplicates','files','dirs']},
@@ -598,6 +644,128 @@ const PAGES={
  ai:{title:'AI Advisor',icon:cmmIcon('ai',24),description:'AI-assisted audit review with intelligent triage, safety warnings, and copyable PowerShell recipes.',views:['ai_review']},
  settings:{title:'Scan settings',icon:cmmIcon('settings',24),description:'Choose a scan root, depth, exclusions, and evidence options.',views:[]}
 };
+
+function getBenchmarkDashboardHtml(){
+  return `<div class="benchmark-container">
+  <div class="benchmark-toolbar">
+    <div class="benchmark-toolbar-group">
+      <label style="font-size:12px;font-weight:600;color:var(--text-dim)">Benchmark Profile:</label>
+      <select id="benchmarkProfileSelect" class="benchmark-select">
+        <option value="cis-win11-v3-l1">CIS Windows 11 Workstation v3.0.0 (Level 1)</option>
+        <option value="ms-win11-24h2">Microsoft Windows 11 24H2 Baseline (SCT)</option>
+        <option value="disa-win11-essentials">DISA Windows 11 STIG (CAT I &amp; II)</option>
+        <option value="recon-privacy-v1">ReconSpace Privacy &amp; Telemetry v1</option>
+      </select>
+
+      <div class="benchmark-mode-toggle" role="group" aria-label="Evidence interpretation mode">
+        <button type="button" id="benchmarkModeEffective" class="benchmark-mode-btn active" title="Demonstrated effective system behavior (including verified OS defaults)">Effective Protection</button>
+        <button type="button" id="benchmarkModeConformance" class="benchmark-mode-btn" title="Strict benchmark policy conformance (requires explicit policy where mandated)">Benchmark Conformance</button>
+      </div>
+
+      <label class="benchmark-checkbox-label" title="Request elevation to audit BitLocker, TPM, and Advanced Audit policies">
+        <input type="checkbox" id="benchmarkElevatedCheck">
+        <span>Include administrator checks</span>
+      </label>
+    </div>
+
+    <div class="benchmark-toolbar-group">
+      <button type="button" id="benchmarkRunBtn" class="primary" style="padding:8px 18px;font-weight:700">✦ Run Benchmark Audit</button>
+
+      <select id="benchmarkExportSelect" class="benchmark-select" onchange="if(this.value){window.BenchmarkUI.exportReport(this.value);this.value='';}">
+        <option value="">Export Report...</option>
+        <option value="json">Export Evidence JSON</option>
+        <option value="csv">Export Findings CSV</option>
+        <option value="html">Export Print HTML Report</option>
+      </select>
+    </div>
+  </div>
+
+  <div id="benchmarkHero" class="benchmark-hero hidden">
+    <div class="benchmark-gauge-box" style="position:relative">
+      <svg class="benchmark-donut-svg" viewBox="0 0 140 140">
+        <circle class="benchmark-donut-bg" cx="70" cy="70" r="54"></circle>
+        <circle id="benchmarkDonutFill" class="benchmark-donut-fill" cx="70" cy="70" r="54" stroke-dasharray="0 339.29"></circle>
+      </svg>
+      <div class="benchmark-gauge-content">
+        <span id="benchmarkGaugePct" class="benchmark-gauge-pct">--%</span>
+        <span id="benchmarkGaugeGrade" class="benchmark-gauge-grade grade-b">Grade --</span>
+      </div>
+    </div>
+
+    <div class="benchmark-hero-stats">
+      <div>
+        <h3 style="margin:0 0 4px 0;font-size:18px">Security Posture Assessment</h3>
+        <p style="margin:0;font-size:13px;color:var(--text-dim)">Local read-only evaluation. Checks requiring administrator elevation do not penalize your compliance score.</p>
+      </div>
+
+      <div class="benchmark-coverage-bar-wrap">
+        <div class="benchmark-coverage-label-bar">
+          <span>Evaluation Evidence Coverage</span>
+          <span id="benchmarkCovText">--% Evaluated</span>
+        </div>
+        <div class="benchmark-progress-track">
+          <div id="benchmarkCovFill" class="benchmark-progress-fill" style="width:0%"></div>
+        </div>
+      </div>
+
+      <div id="benchmarkStatChips" class="benchmark-stat-chips"></div>
+      <div id="benchmarkGapAlert" class="benchmark-gap-alert hidden"></div>
+    </div>
+  </div>
+
+  <div id="benchmarkCategoriesGrid" class="benchmark-categories-grid"></div>
+
+  <div class="benchmark-filters-bar">
+    <div class="benchmark-pill-group">
+      <button type="button" class="benchmark-pill active" data-filter="all" onclick="window.BenchmarkUI.setFilter('all')">All</button>
+      <button type="button" class="benchmark-pill" data-filter="fail" onclick="window.BenchmarkUI.setFilter('fail')">Failed</button>
+      <button type="button" class="benchmark-pill" data-filter="elev" onclick="window.BenchmarkUI.setFilter('elev')">Elevate Needed</button>
+      <button type="button" class="benchmark-pill" data-filter="pass" onclick="window.BenchmarkUI.setFilter('pass')">Passed</button>
+      <button type="button" class="benchmark-pill" data-filter="unresolved" onclick="window.BenchmarkUI.setFilter('unresolved')">Unresolved</button>
+    </div>
+
+    <div style="display:flex;align-items:center;gap:10px">
+      <select id="benchmarkSeverityFilter" class="benchmark-select" style="padding:6px 10px">
+        <option value="all">All Severities</option>
+        <option value="critical">Critical</option>
+        <option value="high">High</option>
+        <option value="medium">Medium</option>
+        <option value="low">Low</option>
+      </select>
+      <input type="text" id="benchmarkSearchInput" class="benchmark-search-input" placeholder="Search benchmark checks...">
+      <span id="benchmarkFilteredCount" style="font-size:12px;color:var(--text-dim)"></span>
+    </div>
+  </div>
+
+  <div class="benchmark-table-wrap">
+    <table class="benchmark-table">
+      <thead>
+        <tr>
+          <th style="width:110px">Status</th>
+          <th>Requirement / Title</th>
+          <th style="width:80px">Severity</th>
+          <th>Observed</th>
+          <th>Expected</th>
+          <th style="width:100px">Remediation</th>
+        </tr>
+      </thead>
+      <tbody id="benchmarkFindingsTbody">
+        <tr>
+          <td colspan="6" style="text-align:center;padding:32px;color:var(--text-dim)">
+            No benchmark audit has been executed yet. Select a profile above and click <strong>Run Benchmark Audit</strong>.
+          </td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <!-- Remediation Drawer -->
+  <div id="benchmarkDrawerBackdrop" class="benchmark-drawer-backdrop" onclick="window.BenchmarkUI.closeDrawer()"></div>
+  <div id="benchmarkDrawer" class="benchmark-drawer">
+    <div id="benchmarkDrawerContent"></div>
+  </div>
+</div>`;
+}
 
 function getPreScanHub(name){
   if(name==='ai'){
@@ -903,14 +1071,15 @@ function applyPage(name,updateHistory=true){
   $('#scopeSummary').textContent=$('#root').value+' · '+$('#profile').value+' audit';
   const intro=$('#moduleIntro');
   intro.classList.toggle('hidden',name==='home'||name==='settings');
-  intro.innerHTML=`<section class="module-banner"><span class="module-symbol">${careArtwork(name)}</span><div><h2>${page.title}</h2><p>${page.description}</p></div><button type="button" class="secondary" onclick="navigatePage('settings')">Configure scan</button></section>${!REPORT?(name==='ai'?getPreScanHub(name):moduleWelcome(name)):''}`;
-  $('#summary').classList.toggle('hidden',!REPORT||name==='settings'||name==='home');
+  intro.innerHTML=`<section class="module-banner"><span class="module-symbol">${careArtwork(name==='benchmark'?'protection':name)}</span><div><h2>${page.title}</h2><p>${page.description}</p></div><button type="button" class="secondary" onclick="navigatePage('settings')">Configure scan</button></section>${name==='benchmark'?getBenchmarkDashboardHtml():(!REPORT?(name==='ai'?getPreScanHub(name):moduleWelcome(name)):'')}`;
+  $('#summary').classList.toggle('hidden',!REPORT||name==='settings'||name==='home'||name==='benchmark');
   $$('.tab').forEach(el=>el.classList.toggle('hidden',!page.views.includes(el.dataset.view)));
   const guided=CareFlow.enterPage(name);
   if(REPORT&&page.views.length&&name!=='home'&&!guided)switchTab(page.views[0],false);
   if(name==='settings')$('.advanced').open=true;
   else if(name==='home')$('.advanced').open=false;
   if(name==='performance') setTimeout(() => loadDebloatTweaks(true), 50);
+  if(name==='benchmark') setTimeout(() => { if (window.BenchmarkUI) window.BenchmarkUI.init(); }, 30);
   if(updateHistory&&location.hash!=='#'+name)history.pushState(null,'','#'+name);
 
   window.scrollTo({top:0,behavior:'instant'});
@@ -3648,7 +3817,7 @@ poll();
 loadDetectedCLIs();
 </script>
 </body>
-</html>'''.replace("__PROFILES__", profiles).replace("__VERSION__", __version__).replace("__CARE_CSS__", "\n".join(files("reconspace").joinpath("assets", name).read_text(encoding="utf-8") for name in ("care.css", "experience.css", "care-flow.css"))).replace("__CARE_MOTION__", files("reconspace").joinpath("assets/care-motion.js").read_text(encoding="utf-8")).replace("__SPACE_LENS__", files("reconspace").joinpath("assets/space-lens.js").read_text(encoding="utf-8")).replace("__CARE_FLOW__", files("reconspace").joinpath("assets/care-flow.js").read_text(encoding="utf-8"))
+</html>'''.replace("__PROFILES__", profiles).replace("__VERSION__", __version__).replace("__CARE_CSS__", "\n".join(files("reconspace").joinpath("assets", name).read_text(encoding="utf-8") for name in ("care.css", "experience.css", "care-flow.css", "benchmark.css"))).replace("__CARE_MOTION__", files("reconspace").joinpath("assets/care-motion.js").read_text(encoding="utf-8")).replace("__SPACE_LENS__", files("reconspace").joinpath("assets/space-lens.js").read_text(encoding="utf-8")).replace("__CARE_FLOW__", files("reconspace").joinpath("assets/care-flow.js").read_text(encoding="utf-8")).replace("__BENCHMARK_JS__", files("reconspace").joinpath("assets/benchmark.js").read_text(encoding="utf-8"))
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -3735,6 +3904,79 @@ class Handler(BaseHTTPRequestHandler):
             return
         if parsed.path == "/api/maintenance/status":
             self._send_json({"ok": True, "status": get_all_maintenance_status()})
+            return
+        if parsed.path == "/api/action/leftovers":
+            try:
+                from .ownership import find_orphaned_application_leftovers
+                apps = []
+                dir_sizes = {}
+                with STATE.lock:
+                    if STATE.report:
+                        apps = STATE.report.get("applications", [])
+                        dir_sizes = STATE.report.get("directory_sizes", {})
+                leftovers = find_orphaned_application_leftovers(apps, dir_sizes)
+                self._send_json({"ok": True, "leftovers": leftovers})
+                return
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, 500)
+                return
+        if parsed.path == "/api/benchmark/profiles":
+            self._send_json({"ok": True, "profiles": get_catalog_manifests()})
+            return
+        if parsed.path == "/api/benchmark/reports/latest":
+            with BENCHMARK_STATE.lock:
+                rpt = BENCHMARK_STATE.report
+            if rpt is None:
+                self._send_json({"error": "no benchmark report yet"}, 404)
+            else:
+                self._send_json(rpt)
+            return
+        if parsed.path.startswith("/api/benchmark/reports/"):
+            report_id = parsed.path.rsplit("/", 1)[-1]
+            with BENCHMARK_STATE.lock:
+                rpt = BENCHMARK_STATE.reports_history.get(report_id) or BENCHMARK_STATE.report
+            if rpt is None or (report_id != "latest" and rpt.get("report_id") != report_id):
+                self._send_json({"error": f"report {report_id} not found"}, 404)
+            else:
+                self._send_json(rpt)
+            return
+        if parsed.path.startswith("/api/benchmark/scans/"):
+            scan_id = parsed.path.rsplit("/", 1)[-1]
+            with BENCHMARK_STATE.lock:
+                snap = BENCHMARK_STATE.snapshot()
+                curr_report = BENCHMARK_STATE.report
+            self._send_json({
+                "ok": True,
+                "scan_id": scan_id,
+                "state": snap,
+                "report_id": curr_report.get("report_id") if curr_report else None,
+            })
+            return
+        if parsed.path.startswith("/api/benchmark/plans/"):
+            plan_id = parsed.path.rsplit("/", 1)[-1]
+            with BENCHMARK_STATE.lock:
+                plan = BENCHMARK_STATE.plans.get(plan_id)
+            if plan is None:
+                self._send_json({"error": f"plan {plan_id} not found"}, 404)
+            else:
+                self._send_json(plan)
+            return
+
+        if parsed.path == "/api/actions/plan":
+            plan = build_action_plan()
+            self._send_json(plan)
+            return
+        if parsed.path == "/api/actions/export-intune":
+            import tempfile, time
+            ts = int(time.time())
+            tmp_zip = Path(tempfile.gettempdir()) / f"ReconSpace-Intune-Remediation-{ts}.zip"
+            export_fleet_intune(tmp_zip)
+            payload = tmp_zip.read_bytes()
+            self.send_response(200)
+            self._headers("application/zip", len(payload))
+            self.send_header("Content-Disposition", 'attachment; filename="ReconSpace-Intune-Remediation.zip"')
+            self.end_headers()
+            self.wfile.write(payload)
             return
 
         self._send_json({"error": "not found"}, 404)
@@ -3934,6 +4176,353 @@ class Handler(BaseHTTPRequestHandler):
                     "recycled_paths": recycled,
                     "rejected_items": rejected,
                 })
+                return
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, 500)
+                return
+
+        if parsed.path == "/api/action/execute":
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                body = json.loads(self.rfile.read(length) or b"{}", parse_constant=_reject_json_constant) if length > 0 else {}
+                paths = body.get("paths", [])
+                dry_run = bool(body.get("dry_run", True))
+                confirm = bool(body.get("confirm", False))
+
+                from .runner import execute_action_pipeline
+                res = execute_action_pipeline(paths=paths, dry_run=dry_run, confirm=confirm)
+                self._send_json({"ok": True, "result": res})
+                return
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, 500)
+                return
+
+        if parsed.path == "/api/action/maintenance":
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                body = json.loads(self.rfile.read(length) or b"{}", parse_constant=_reject_json_constant) if length > 0 else {}
+                task_id = body.get("task_id", "")
+                from .maintenance import run_maintenance_task
+                ok, msg = run_maintenance_task(task_id)
+                self._send_json({"ok": ok, "message": msg, "task_id": task_id})
+                return
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, 500)
+                return
+
+        if parsed.path == "/api/action/open-recycle-bin":
+            try:
+                import subprocess
+                subprocess.Popen(["explorer.exe", "shell:RecycleBinFolder"])
+                self._send_json({"ok": True, "message": "Opened Windows Recycle Bin folder."})
+                return
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, 500)
+                return
+
+        if parsed.path == "/api/benchmark/scans":
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                body = json.loads(self.rfile.read(length) or b"{}", parse_constant=_reject_json_constant) if length > 0 else {}
+                with BENCHMARK_STATE.lock:
+                    if BENCHMARK_STATE.running:
+                        self._send_json({"error": "A benchmark scan is already running"}, 409)
+                        return
+                    BENCHMARK_STATE.running = True
+                    BENCHMARK_STATE.error = ""
+                    BENCHMARK_STATE.cancel_event.clear()
+                    BENCHMARK_STATE.progress = {"phase": "starting"}
+
+                profiles = body.get("profiles", ["cis-win11-v3-l1"])
+                mode = body.get("mode", "effective")
+                include_elevated = bool(body.get("include_elevated", False))
+
+                def _worker() -> None:
+                    try:
+                        def _prog(p: dict) -> None:
+                            with BENCHMARK_STATE.lock:
+                                BENCHMARK_STATE.progress = p
+
+                        rpt = run_benchmark_audit(
+                            profile_ids=profiles,
+                            mode=mode,
+                            include_elevated=include_elevated,
+                            progress_callback=_prog,
+                            cancel_event=BENCHMARK_STATE.cancel_event,
+                        )
+                        rpt_dict = rpt.to_dict()
+                        with BENCHMARK_STATE.lock:
+                            BENCHMARK_STATE.report = rpt_dict
+                            BENCHMARK_STATE.reports_history[rpt.report_id] = rpt_dict
+                            BENCHMARK_STATE.progress = {"phase": "complete"}
+                            BENCHMARK_STATE.scan_id = rpt.scan_id
+                    except Exception as exc:
+                        with BENCHMARK_STATE.lock:
+                            BENCHMARK_STATE.error = str(exc)
+                            BENCHMARK_STATE.progress = {"phase": "error", "error": str(exc)}
+                    finally:
+                        with BENCHMARK_STATE.lock:
+                            BENCHMARK_STATE.running = False
+
+                t = threading.Thread(target=_worker, name="benchmark_audit_worker", daemon=True)
+                t.start()
+
+                self._send_json({"ok": True, "scan_id": "active", "status_url": "/api/benchmark/scans/active"}, 202)
+                return
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, 500)
+                return
+
+        if "/api/benchmark/scans/" in parsed.path and parsed.path.endswith("/cancel"):
+            with BENCHMARK_STATE.lock:
+                if BENCHMARK_STATE.running:
+                    BENCHMARK_STATE.cancel_event.set()
+                    BENCHMARK_STATE.progress = {"phase": "cancelling"}
+            self._send_json({"ok": True, "cancelled": True}, 202)
+            return
+
+        if "/api/benchmark/reports/" in parsed.path and parsed.path.endswith("/export"):
+            try:
+                parts = parsed.path.strip("/").split("/")
+                report_id = parts[3]  # /api/benchmark/reports/{id}/export
+                length = int(self.headers.get("Content-Length", "0"))
+                body = json.loads(self.rfile.read(length) or b"{}", parse_constant=_reject_json_constant) if length > 0 else {}
+                export_fmt = body.get("format", "json")
+                redact = bool(body.get("redact", True))
+
+                with BENCHMARK_STATE.lock:
+                    rpt_data = BENCHMARK_STATE.reports_history.get(report_id) or BENCHMARK_STATE.report
+
+                if not rpt_data:
+                    self._send_json({"error": "report not found"}, 404)
+                    return
+
+                from .benchmark.models import (
+                    AssessmentResult,
+                    AssessmentStatus,
+                    BenchmarkReport,
+                    BenchmarkScore,
+                    CategoryScore,
+                    Provenance,
+                    SemanticState,
+                )
+
+                score_dict = rpt_data.get("scores", {})
+                cat_dict = {}
+                for ck, cv in score_dict.get("categories", {}).items():
+                    cat_dict[ck] = CategoryScore(**cv)
+
+                score_obj = BenchmarkScore(
+                    compliance_pct=score_dict.get("compliance_pct"),
+                    coverage_pct=score_dict.get("coverage_pct"),
+                    grade=score_dict.get("grade", "N/A"),
+                    provisional=score_dict.get("provisional", False),
+                    pass_weight=score_dict.get("pass_weight", 0),
+                    fail_weight=score_dict.get("fail_weight", 0),
+                    unresolved_weight=score_dict.get("unresolved_weight", 0),
+                    evaluated_weight=score_dict.get("evaluated_weight", 0),
+                    total_applicable_weight=score_dict.get("total_applicable_weight", 0),
+                    categories=cat_dict,
+                    counts=score_dict.get("counts", {}),
+                    critical_gap_count=score_dict.get("critical_gap_count", 0),
+                )
+
+                assessments = []
+                for a in rpt_data.get("assessments", []):
+                    sem_val = a.get("semantic_state")
+                    sem_enum = SemanticState(sem_val) if sem_val else None
+                    assessments.append(
+                        AssessmentResult(
+                            id=a["id"],
+                            rule_id=a["rule_id"],
+                            control_id=a.get("control_id", a["rule_id"]),
+                            requirement_id=a.get("requirement_id", a["rule_id"]),
+                            profile_id=a.get("profile_id", ""),
+                            title=a["title"],
+                            description=a.get("description", ""),
+                            category=a["category"],
+                            dimension=a.get("dimension", "security"),
+                            severity=a["severity"],
+                            weight=a["weight"],
+                            status=AssessmentStatus(a["status"]),
+                            provenance=Provenance(a["provenance"]),
+                            semantic_state=sem_enum,
+                            observed=a.get("observed"),
+                            expected=a.get("expected"),
+                            evidence_ids=a.get("evidence_ids", []),
+                            reason_code=a.get("reason_code", ""),
+                            reason_text=a.get("reason_text", ""),
+                            remediation_eligible=a.get("remediation_eligible", False),
+                            remediation=a.get("remediation"),
+                            references=a.get("references", []),
+                            requires_elevation=a.get("requires_elevation", False),
+                            timestamp=a.get("timestamp", ""),
+                        )
+                    )
+
+                rpt_obj = BenchmarkReport(
+                    schema_version=rpt_data.get("schema_version", "1.0.0"),
+                    engine_version=rpt_data.get("engine_version", "1.0.0"),
+                    catalog_hash=rpt_data.get("catalog_hash", ""),
+                    scoring_version=rpt_data.get("scoring_version", "1.0.0"),
+                    report_id=rpt_data.get("report_id", report_id),
+                    scan_id=rpt_data.get("scan_id", ""),
+                    created_at=rpt_data.get("created_at", ""),
+                    completed_at=rpt_data.get("completed_at"),
+                    duration_ms=rpt_data.get("duration_ms", 0.0),
+                    mode=rpt_data.get("mode", "effective"),
+                    status=rpt_data.get("status", "complete"),
+                    context=rpt_data.get("context", {}),
+                    profiles=rpt_data.get("profiles", []),
+                    scores=score_obj,
+                    assessments=assessments,
+                    evidence={},
+                    collector_diagnostics=rpt_data.get("collector_diagnostics", {}),
+                    limitations=rpt_data.get("limitations", []),
+                )
+
+                if export_fmt == "csv":
+                    content = export_findings_csv(rpt_obj, redact=redact)
+                    data_bytes = content.encode("utf-8")
+                    self.send_response(200)
+                    self._headers("text/csv; charset=utf-8", len(data_bytes))
+                    self.end_headers()
+                    self.wfile.write(data_bytes)
+                    return
+                elif export_fmt == "html":
+                    content = export_report_html(rpt_obj, redact=redact)
+                    data_bytes = content.encode("utf-8")
+                    self.send_response(200)
+                    self._headers("text/html; charset=utf-8", len(data_bytes))
+                    self.end_headers()
+                    self.wfile.write(data_bytes)
+                    return
+                else:
+                    content = export_report_json(rpt_obj, redact=redact)
+                    data_bytes = content.encode("utf-8")
+                    self.send_response(200)
+                    self._headers("application/json; charset=utf-8", len(data_bytes))
+                    self.end_headers()
+                    self.wfile.write(data_bytes)
+                    return
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, 500)
+                return
+
+        if parsed.path == "/api/benchmark/plans":
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                body = json.loads(self.rfile.read(length) or b"{}", parse_constant=_reject_json_constant) if length > 0 else {}
+                report_id = body.get("report_id")
+                selected_ids = body.get("selected_ids")
+
+                with BENCHMARK_STATE.lock:
+                    rpt_data = BENCHMARK_STATE.reports_history.get(report_id) or BENCHMARK_STATE.report
+
+                if not rpt_data:
+                    self._send_json({"error": "report not found"}, 404)
+                    return
+
+                from .benchmark.models import (
+                    AssessmentResult,
+                    AssessmentStatus,
+                    BenchmarkReport,
+                    BenchmarkScore,
+                    Provenance,
+                    SemanticState,
+                )
+                assessments = []
+                for a in rpt_data.get("assessments", []):
+                    sem_val = a.get("semantic_state")
+                    sem_enum = SemanticState(sem_val) if sem_val else None
+                    assessments.append(
+                        AssessmentResult(
+                            id=a["id"],
+                            rule_id=a["rule_id"],
+                            control_id=a.get("control_id", a["rule_id"]),
+                            requirement_id=a.get("requirement_id", a["rule_id"]),
+                            profile_id=a.get("profile_id", ""),
+                            title=a["title"],
+                            description=a.get("description", ""),
+                            category=a["category"],
+                            dimension=a.get("dimension", "security"),
+                            severity=a["severity"],
+                            weight=a["weight"],
+                            status=AssessmentStatus(a["status"]),
+                            provenance=Provenance(a["provenance"]),
+                            semantic_state=sem_enum,
+                            observed=a.get("observed"),
+                            expected=a.get("expected"),
+                            evidence_ids=a.get("evidence_ids", []),
+                            reason_code=a.get("reason_code", ""),
+                            reason_text=a.get("reason_text", ""),
+                            remediation_eligible=a.get("remediation_eligible", False),
+                            remediation=a.get("remediation"),
+                            references=a.get("references", []),
+                            requires_elevation=a.get("requires_elevation", False),
+                            timestamp=a.get("timestamp", ""),
+                        )
+                    )
+                rpt_obj = BenchmarkReport(
+                    schema_version="1.0.0",
+                    engine_version="1.0.0",
+                    catalog_hash="",
+                    scoring_version="1.0.0",
+                    report_id=rpt_data.get("report_id", "rpt"),
+                    scan_id=rpt_data.get("scan_id", ""),
+                    created_at="",
+                    completed_at=None,
+                    duration_ms=0.0,
+                    mode="effective",
+                    status="complete",
+                    context={},
+                    profiles=[],
+                    scores=BenchmarkScore(None, None, "N/A", False, 0, 0, 0, 0, 0),
+                    assessments=assessments,
+                    evidence={},
+                )
+                plan = build_remediation_plan(rpt_obj, selected_assessment_ids=selected_ids)
+                plan_dict = plan.to_dict()
+                with BENCHMARK_STATE.lock:
+                    BENCHMARK_STATE.plans[plan.plan_id] = plan_dict
+
+                self._send_json(plan_dict, 201)
+                return
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, 500)
+                return
+
+        if parsed.path == "/api/actions/execute":
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                body = json.loads(self.rfile.read(length) or b"{}", parse_constant=_reject_json_constant) if length > 0 else {}
+                plan = body.get("plan") or build_action_plan()
+                dry_run = bool(body.get("dry_run", True))
+                confirm = bool(body.get("confirm", False))
+                approved_ids = body.get("approved_ids")
+                res = execute_action_plan(
+                    plan,
+                    dry_run=dry_run,
+                    confirm=confirm,
+                    approved_ids=approved_ids,
+                    create_restore_point=bool(body.get("create_restore_point", False)),
+                )
+                self._send_json(res, 200 if res.get("success") else 400)
+                return
+            except Exception as exc:
+                self._send_json({"ok": False, "error": str(exc)}, 500)
+                return
+
+        if parsed.path == "/api/actions/rollback":
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                body = json.loads(self.rfile.read(length) or b"{}", parse_constant=_reject_json_constant) if length > 0 else {}
+                ledger_id = body.get("ledger_id")
+                if not ledger_id:
+                    self._send_json({"error": "missing ledger_id"}, 400)
+                    return
+                res = rollback_action_ledger(ledger_id)
+                self._send_json(res, 200 if res.get("success") else 400)
                 return
             except Exception as exc:
                 self._send_json({"ok": False, "error": str(exc)}, 500)
