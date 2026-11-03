@@ -204,6 +204,49 @@ def get_all_maintenance_status() -> dict[str, Any]:
 
 
 
+def _terminate_process_by_name(image_name: str) -> None:
+    try:
+        import ctypes
+        import ctypes.wintypes
+
+        class PROCESSENTRY32(ctypes.Structure):
+            _fields_ = [
+                ("dwSize", ctypes.wintypes.DWORD),
+                ("cntUsage", ctypes.wintypes.DWORD),
+                ("th32ProcessID", ctypes.wintypes.DWORD),
+                ("th32DefaultHeapID", ctypes.c_size_t),
+                ("th32ModuleID", ctypes.wintypes.DWORD),
+                ("cntThreads", ctypes.wintypes.DWORD),
+                ("th32ParentProcessID", ctypes.wintypes.DWORD),
+                ("pcPriClassBase", ctypes.c_long),
+                ("dwFlags", ctypes.wintypes.DWORD),
+                ("szExeFile", ctypes.c_char * 260),
+            ]
+
+        h = ctypes.windll.kernel32.CreateToolhelp32Snapshot(2, 0)
+        pe = PROCESSENTRY32()
+        pe.dwSize = ctypes.sizeof(PROCESSENTRY32)
+        pids = []
+        target = image_name.lower()
+        if ctypes.windll.kernel32.Process32First(h, ctypes.byref(pe)):
+            while True:
+                name = pe.szExeFile.decode("ansi", errors="ignore").lower()
+                if name == target:
+                    pids.append(pe.th32ProcessID)
+                if not ctypes.windll.kernel32.Process32Next(h, ctypes.byref(pe)):
+                    break
+        ctypes.windll.kernel32.CloseHandle(h)
+
+        PROCESS_TERMINATE = 0x0001
+        for pid in pids:
+            ph = ctypes.windll.kernel32.OpenProcess(PROCESS_TERMINATE, False, pid)
+            if ph:
+                ctypes.windll.kernel32.TerminateProcess(ph, 1)
+                ctypes.windll.kernel32.CloseHandle(ph)
+    except Exception:
+        pass
+
+
 def restart_explorer_shell() -> tuple[bool, str]:
     """Flush icon cache and reload Windows Explorer shell."""
     if not IS_WINDOWS:
@@ -214,14 +257,17 @@ def restart_explorer_shell() -> tuple[bool, str]:
     purged_icon = False
     if os.path.exists(icon_cache):
         try:
-            os.remove(icon_cache)
-            purged_icon = True
-        except OSError:
+            from .runner import safe_recycle_path
+            ok, _ = safe_recycle_path(icon_cache)
+            purged_icon = ok
+        except Exception:
             pass
 
     try:
         import subprocess
-        subprocess.run(["taskkill", "/f", "/im", "explorer.exe"], capture_output=True, check=False)
+        import time
+        _terminate_process_by_name("explorer.exe")
+        time.sleep(0.5)
         subprocess.Popen(["explorer.exe"])
         msg = "Explorer shell restarted successfully."
         if purged_icon:

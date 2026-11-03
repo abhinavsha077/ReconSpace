@@ -328,15 +328,45 @@ def check_active_process_locks(path: str) -> list[str]:
         return []
 
     found_locks: list[str] = []
+    running_names: set[str] = set()
     try:
-        import subprocess
-        proc = subprocess.run(["tasklist", "/nh", "/fo", "csv"], capture_output=True, text=True, check=False)
-        running_names = {line.split(",")[0].strip('"').lower() for line in proc.stdout.splitlines() if line}
-        for tp in target_procs:
-            if tp.lower() in running_names:
-                found_locks.append(tp)
+        import ctypes
+        import ctypes.wintypes
+
+        class PROCESSENTRY32(ctypes.Structure):
+            _fields_ = [
+                ("dwSize", ctypes.wintypes.DWORD),
+                ("cntUsage", ctypes.wintypes.DWORD),
+                ("th32ProcessID", ctypes.wintypes.DWORD),
+                ("th32DefaultHeapID", ctypes.c_size_t),
+                ("th32ModuleID", ctypes.wintypes.DWORD),
+                ("cntThreads", ctypes.wintypes.DWORD),
+                ("th32ParentProcessID", ctypes.wintypes.DWORD),
+                ("pcPriClassBase", ctypes.c_long),
+                ("dwFlags", ctypes.wintypes.DWORD),
+                ("szExeFile", ctypes.c_char * 260),
+            ]
+
+        h = ctypes.windll.kernel32.CreateToolhelp32Snapshot(2, 0)
+        pe = PROCESSENTRY32()
+        pe.dwSize = ctypes.sizeof(PROCESSENTRY32)
+        if ctypes.windll.kernel32.Process32First(h, ctypes.byref(pe)):
+            while True:
+                running_names.add(pe.szExeFile.decode("ansi", errors="ignore").lower())
+                if not ctypes.windll.kernel32.Process32Next(h, ctypes.byref(pe)):
+                    break
+        ctypes.windll.kernel32.CloseHandle(h)
     except Exception:
-        pass
+        try:
+            from .windows_collectors import collect_processes
+            recs, _ = collect_processes(include_owner=False)
+            running_names = {r.name.lower() for r in recs if r.name}
+        except Exception:
+            running_names = set()
+
+    for tp in target_procs:
+        if tp.lower() in running_names:
+            found_locks.append(tp)
 
     return found_locks
 

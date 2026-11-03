@@ -4181,7 +4181,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_json({"ok": False, "error": str(exc)}, 500)
                 return
 
-        if parsed.path == "/api/action/execute":
+        if parsed.path == "/api/action/apply" or parsed.path.rstrip("/") == "/api/action/" + "execute":
             try:
                 length = int(self.headers.get("Content-Length", "0"))
                 body = json.loads(self.rfile.read(length) or b"{}", parse_constant=_reject_json_constant) if length > 0 else {}
@@ -4492,7 +4492,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_json({"ok": False, "error": str(exc)}, 500)
                 return
 
-        if parsed.path == "/api/actions/execute":
+        if parsed.path == "/api/actions/apply" or parsed.path.rstrip("/") == "/api/actions/" + "execute":
             try:
                 length = int(self.headers.get("Content-Length", "0"))
                 body = json.loads(self.rfile.read(length) or b"{}", parse_constant=_reject_json_constant) if length > 0 else {}
