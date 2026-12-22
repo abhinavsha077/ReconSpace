@@ -95,7 +95,8 @@ class CliBoundaryTests(unittest.TestCase):
 
     def test_port_is_bounded(self):
         self.assertEqual(_port("8765"), 8765)
-        for value in ("0", "65536", "abc"):
+        self.assertEqual(_port("0"), 0)  # the desktop app asks for any free port
+        for value in ("-1", "65536", "abc"):
             with self.subTest(value=value), self.assertRaises(argparse.ArgumentTypeError):
                 _port(value)
 

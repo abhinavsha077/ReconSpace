@@ -1,5 +1,29 @@
 # Changelog
 
+## 1.8.0 — 2026-12-22
+
+### Added
+
+- **Smart Care**, the new first page. It checks temporary files, app caches and logs, finds large, old and duplicate files, and shows Defender status, app permissions and app updates. No whole-drive audit is needed.
+- **Windows app and installer** (`Desktop/`). ReconSpace runs in its own window, and Python does not need to be installed.
+- Before cleaning, Smart Care lists every location it will touch, and warns about signing out, clearing history, OneDrive files and a Recycle Bin that is too small.
+
+### Changed
+
+- Smart Care replaces Quick Clean in the menu. The Quick Clean page still opens at `#quick`, and `reconspace clean` is unchanged.
+- `--port 0` asks for any free port.
+
+### Safety
+
+The Smart Care first published as 1.5.0 on GitHub was rebuilt on the 1.7 cleaner:
+
+- Everything goes to the Recycle Bin. That version deleted caches permanently.
+- Emptying the Recycle Bin is never selected for you and always asks separately.
+- One copy of a file stays even when it is picked in several lists.
+- A file that was just copied or unpacked is treated as new, even if its modified date is old.
+- Caches of open apps are left alone, and files that changed after the scan are skipped.
+- Closing the Windows app no longer stops uninstallers and updates it opened.
+
 ## 1.7.0 — 2026-12-13
 
 ### Added

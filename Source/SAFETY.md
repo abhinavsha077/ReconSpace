@@ -1,4 +1,4 @@
-# ReconSpace Safety Model — 1.7
+# ReconSpace Safety Model — 1.8
 
 ## Two separate parts
 
@@ -14,6 +14,7 @@
 | `startup.py` | Task Manager's on/off switch for startup items. Entries are never deleted |
 | `apps.py` | Start an app's own uninstaller, or remove a Store app for your account |
 | `history.py` | Add a line to ReconSpace's own history file |
+| `carehost.py` | Start a Defender scan or update, update one app with winget, open a Windows Settings page |
 | `actions/` | The registry values, services, hibernation and cleanup listed in the Optimizer |
 
 ReconSpace never prunes Docker, unregisters WSL, deletes restore points, or changes partitions, drivers, permissions or BitLocker.
@@ -32,6 +33,14 @@ Every cleanup in the app goes through `runner.clean_path`, which refuses:
 - files Windows would delete permanently: network and removable drives, a disabled Recycle Bin, or files larger than it can hold.
 
 At least one copy of every duplicated file always stays. TEMP and Windows' own temporary folders are emptied, never removed, and recently used files in them are kept.
+
+## Smart Care
+
+Smart Care cleans through the same code. The page sends only item IDs from the scan the server holds, and only cache and temporary folders are selected for you. Three rules differ from the list above:
+
+- Large, old and duplicate files you tick yourself can be moved out of Downloads, Desktop, Documents, Videos, Pictures and Music. Each file must be unchanged since the scan and still be inside those folders.
+- Clearing cookies, browsing history or recent files moves only those named files. Bookmarks and passwords are never touched.
+- Nothing is cleaned from Smart Care that Windows could not put in the Recycle Bin.
 
 ## Apps
 

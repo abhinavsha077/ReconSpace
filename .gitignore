@@ -88,3 +88,9 @@ output/
 *.log
 .superpowers/
 
+
+# Desktop app build outputs (its icons are source files)
+Desktop/node_modules/
+Desktop/dist/
+!Desktop/build/
+Desktop/build/python/

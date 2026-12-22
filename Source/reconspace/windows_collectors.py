@@ -151,9 +151,10 @@ def run_ai_cli_command(
         return 1, "", f"CLI execution error: {type(exc).__name__}: {exc}"
 
 
-def start_detached(command: list[str]) -> None:
-    """Open a Windows program and do not wait for it."""
-    subprocess.Popen(command, shell=False, close_fds=True)
+def start_detached(command: list[str], console: str = "") -> None:
+    """Open a Windows program and do not wait for it. ``console``: "new" window, "hidden", or inherited."""
+    flags = {"new": getattr(subprocess, "CREATE_NEW_CONSOLE", 0), "hidden": getattr(subprocess, "CREATE_NO_WINDOW", 0)}.get(console, 0)
+    subprocess.Popen(command, shell=False, close_fds=True, creationflags=flags)
 
 
 def _as_list(value: Any) -> list[Any]:

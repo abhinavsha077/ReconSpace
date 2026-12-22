@@ -9,7 +9,7 @@
 
 **ReconSpace** is an advanced, transparent, and principled **Windows storage observatory, system audit, persistence, and developer-tooling reconnaissance suite**. It is designed for engineers, cybersecurity specialists, developers, and power users who need deep visibility into their machines without the risks of black-box "PC cleaners" or destructive registry wipers.
 
-Current build: **1.7.0**. It adds **Apps & Startup** (choose what starts with Windows, uninstall apps and clear what they leave behind), a cleaning history, and much faster hard-disk audits when run as administrator. Run `run_reconspace.bat` from this directory, or use the portable build in `Releases`. Audits only read; changes happen only after you select items and confirm. See the [changelog](Source/CHANGELOG.md) and [safety rules](Source/SAFETY.md).
+Current build: **1.8.0**. It adds **Smart Care** (one scan for temporary files, app caches, and large, old and duplicate files) and a **Windows app** with an installer ([Desktop](Desktop/README.md)). Run `run_reconspace.bat` from this directory, or use the portable build in `Releases`. Audits only read; changes happen only after you select items and confirm. See the [changelog](Source/CHANGELOG.md) and [safety rules](Source/SAFETY.md).
 
 ReconSpace synthesizes the guided ergonomics of modern system care tools with strict, forensic-grade engineering: **read-only observation by default, zero telemetry, non-overlapping reclaim math, deep developer context, and cryptographic execution safety**.
 
@@ -114,7 +114,7 @@ python -m reconspace ai-review .\audit.json --provider ollama --model llama3.2 -
 ### Option 3: Standalone Portable Application
 Run the single-file zero-dependency package directly:
 ```powershell
-python Releases\ReconSpace-v1.7.pyz
+python Releases\ReconSpace-v1.8.pyz
 ```
 
 ---
@@ -144,6 +144,7 @@ python Releases\ReconSpace-v1.7.pyz
 │   ├── build_portable_pyz.py  # Portable single-file package builder
 │   ├── build_release_zip.py   # Atomic release archive packaging tool
 │   └── update_release_manifest.py # Cryptographic SHA-256 release manifest generator
+├── Desktop/                   # Windows app (Electron) and its installer
 ├── Releases/                  # Pre-built distribution archives (.zip and .pyz)
 ├── run_reconspace.bat         # Root one-click application launcher
 ├── CONTRIBUTING.md            # Guidelines for contributors and code standards
