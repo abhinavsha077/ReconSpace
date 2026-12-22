@@ -2,7 +2,15 @@
 
 ## 1.5.0 — 2026-12-22
 
-Smart Care: a CleanMyMac-style fast scan that can actually clean.
+Smart Care: a CleanMyMac-style fast scan that can actually clean, now also as a Windows desktop app.
+
+Windows desktop app (`Desktop/`):
+
+- Native window built with Electron: Windows 11 acrylic glass behind the whole app, its own title bar with the standard Windows buttons, an animated start-up screen, single instance, and no browser tab or address bar. Older Windows gets a solid dark window with the same glass panels.
+- Same UI and engine as the dashboard: the Python engine runs hidden on 127.0.0.1 with a random port and per-launch token, and the window only loads that. Links to other sites open in your browser.
+- Installer (NSIS): per-user install without admin, choose folder, Start menu and desktop shortcuts, uninstaller. Bundles the official embeddable Python, so Python does not need to be installed. Build with `Desktop\build-windows.bat` or the manual "Windows desktop installer" GitHub Actions workflow.
+- New look for Smart Care: a single hero with a round Scan button, a scanning orb with progress and module lights, five result tiles with a round Run button, a cleaning state and an animated "All done" check. Numbers count up, tiles rise in, and the scan orb keeps animating smoothly while results update. All motion follows the Motion setting and Windows' reduced-motion setting.
+- The full-audit setup moved to Scan settings so the home screen has one clear action.
 
 - **Smart Scan** (new home screen) looks only where junk collects instead of walking the whole drive: user and Windows temp, thumbnail/icon cache, INetCache, DirectX/NVIDIA/AMD shader caches, Windows Update downloads, Delivery Optimization, error reports, crash dumps, old system and app logs, Chromium/Firefox browser caches, Teams/Discord/Slack/VS Code/Spotify/Zoom caches, Store app temp, developer package caches and the Recycle Bin. Categories run in parallel and finish in seconds on any drive size.
 - **My Clutter**: large and old files, installers and archives left in Downloads, and content-verified duplicates in your user folders. One copy of each duplicate is always kept.

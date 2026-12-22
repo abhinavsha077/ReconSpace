@@ -12,7 +12,7 @@ const SmartCare=(()=>{
   let result=null,running=false,cleaning=false,progress=null,error='',lastClean=null,pollTimer=null;
   const selected=new Set(),done=new Set();
   const view={cleanup:null,protection:null,clutter:null,query:'',appQuery:'',appSort:'size'};
-  let updates=null,updatesBusy=false,startupItems=null,notice='';
+  let updates=null,updatesBusy=false,startupItems=null,notice='',hideCleanBanner=false,animateNext=false;
   const q=s=>document.querySelector(s);
   const fmt=n=>typeof bytes==='function'?bytes(n):String(n);
   const e=v=>typeof esc==='function'?esc(v):String(v??'');
@@ -61,7 +61,7 @@ const SmartCare=(()=>{
     if(s.progress?.phase==='cancelled'){notice='Smart Scan stopped.';render();return;}
     const data=await api('/api/care/result');
     if(data.error&&!data.categories){error=data.error;render();return;}
-    applyResult(data);render();
+    applyResult(data);animateNext=true;render();
   }
   async function cancel(){await api('/api/care/cancel',{});}
 
@@ -97,7 +97,7 @@ const SmartCare=(()=>{
     const res=await api('/api/care/clean',{scan_id:result.scan_id,item_ids:ids});
     cleaning=false;
     if(!res.ok){error=res.error||'Cleanup failed.';render();return;}
-    lastClean=res;
+    lastClean=res;hideCleanBanner=false;animateNext=true;
     for(const row of res.items||[]){if(['done','recycled'].includes(row.status)&&!(row.skipped_files>0&&!row.deleted_files)){done.add(row.id);selected.delete(row.id);}}
     if(result){result.summary=result.summary||{};}
     render();
@@ -135,16 +135,22 @@ const SmartCare=(()=>{
   function fullAudit(){if(typeof navigatePage==='function'){navigatePage('settings');}}
 
   // ---------- rendering ----------
+  const SCAN_MODULES=[['cleanup','Cleanup'],['protection','Protection'],['performance','Performance'],['applications','Applications'],['clutter','My Clutter']];
   function progressView(){
     const pct=progress&&progress.total?Math.round(100*(progress.done||0)/progress.total):0;
-    return `<div class="sc-scanning" role="status" aria-live="polite"><div class="sc-ring" style="--p:${pct}"><span>${pct}%</span></div><div><span class="smart-eyebrow">Smart Scan</span><h2>Looking in the places junk collects…</h2><p>${e(progress?.detail||'')}</p><button type="button" class="secondary" onclick="SmartCare.cancel()">Stop</button></div></div>`;
+    const lit=Math.min(SCAN_MODULES.length,Math.floor(pct/100*SCAN_MODULES.length+0.0001));
+    return `<div class="sc-scanning sc-stage" role="status" aria-live="polite">
+      <div class="sc-orb" style="--p:${pct}"><div class="sc-orb-sweep"></div><div class="sc-orb-core">${typeof careArtwork==='function'?careArtwork('smart','sc-orb-art'):''}</div><div class="sc-orb-pct">${pct}%</div></div>
+      <div class="sc-scan-copy"><span class="smart-eyebrow">Smart Scan</span><h2>Looking in the places junk collects…</h2><p class="sc-scan-detail">${e(progress?.detail||'')}</p>
+      <div class="sc-module-lights">${SCAN_MODULES.map(([m,label],i)=>`<span class="sc-light ${i<lit?'done':i===lit?'active':''}">${icon(MODULE_INFO[m].icon,16)}<span>${label}</span></span>`).join('')}</div>
+      <button type="button" class="secondary sc-stop" onclick="SmartCare.cancel()">Stop</button></div></div>`;
   }
   function banner(){
     let out='';
     if(error)out+=`<div class="sc-banner sc-error" role="alert">${e(error)} <button type="button" class="secondary" onclick="SmartCare.dismiss()">Dismiss</button></div>`;
     if(notice)out+=`<div class="sc-banner" role="status">${e(notice)}</div>`;
     if(cleaning)out+=`<div class="sc-banner" role="status">Cleaning… this can take a minute for large caches.</div>`;
-    if(lastClean){
+    if(lastClean&&!hideCleanBanner){
       const items=lastClean.items||[];
       const skipped=items.reduce((a,r)=>a+(r.skipped_files||0),0);
       const failed=items.filter(r=>['failed','rejected'].includes(r.status));
@@ -156,25 +162,41 @@ const SmartCare=(()=>{
   }
   function home(){
     if(running)return progressView();
-    if(!result)return `<div class="sc-hero"><div class="sc-hero-copy"><span class="smart-eyebrow">Smart Care</span><h2>Clean up and check your PC in seconds.</h2><p>Smart Scan looks only where junk collects: temp files, browser and app caches, logs, crash dumps, update leftovers and the Recycle Bin. It also finds large, old and duplicate files in your folders, and checks startup apps, installed apps and Microsoft Defender.</p><div class="sc-actions"><button type="button" class="sc-primary sc-big" onclick="SmartCare.scan()">${icon('smart',20)} Smart Scan</button><button type="button" class="secondary" onclick="SmartCare.fullAudit()">Full drive audit (slower)</button></div></div></div>${banner()}`;
-    const mods=result.summary?.modules||{};
+    if(cleaning)return `<div class="sc-scanning sc-stage" role="status"><div class="sc-orb cleaning"><div class="sc-orb-sweep"></div><div class="sc-orb-core">${typeof careArtwork==='function'?careArtwork('cleanup','sc-orb-art'):''}</div></div><div class="sc-scan-copy"><span class="smart-eyebrow">Cleaning</span><h2>Clearing out the junk…</h2><p>Files that are in use are skipped. This can take a minute for big caches.</p></div></div>`;
+    if(!result)return `<section class="sc-hero sc-stage"><div class="sc-hero-art" data-parallax><span class="sc-halo"></span><div class="parallax-object">${typeof careArtwork==='function'?careArtwork('smart','sc-hero-img'):''}</div></div>
+      <div class="sc-hero-copy"><span class="smart-eyebrow">Smart Care</span><h2>Clean up and check your PC<br><span class="cmm-aurora-text">in seconds.</span></h2><p>Smart Scan looks where junk collects: temp files, browser and app caches, logs, crash dumps, update leftovers and the Recycle Bin. It also finds large, old and duplicate files, and checks startup apps, installed apps and Microsoft Defender.</p></div>
+      <div class="sc-cta"><button type="button" class="sc-round" onclick="SmartCare.scan()" aria-label="Start Smart Scan"><span>Scan</span></button><button type="button" class="sc-link" onclick="SmartCare.fullAudit()">Full drive audit (slower)</button></div></section>${banner()}`;
+    if(lastClean&&!selectedIn(categories('cleanup').concat(categories('clutter'))).n)return doneView();
     const cl=selectedIn(categories('cleanup')),cu=selectedIn(categories('clutter'));
     const priv=categories('protection').reduce((a,c)=>a+liveItems(c).length,0);
     const st=startupItems||[];
     const apps=result.inventory?.applications?.items||[];
     const defenderInfo=result.inventory?.defender||{};
     const dup=(result.categories||[]).find(c=>c.id==='duplicates');
+    const countB=n=>`<span data-count-bytes="${Math.round(n)}">${fmt(n)}</span>`;
     const tiles=[
-      ['cleanup','Cleanup',fmt(cl.b),`selected of ${fmt(foundIn(categories('cleanup')))} junk found`,true],
-      ['protection','Protection',defenderInfo.ok?(defenderInfo.protected?'Protected':'Needs attention'):'Check',defenderInfo.ok?(defenderInfo.summary||''):`${priv} privacy item${priv===1?'':'s'} to review`,false],
+      ['cleanup','Cleanup',countB(cl.b),`selected of ${fmt(foundIn(categories('cleanup')))} junk found`,true],
+      ['protection','Protection',e(defenderInfo.ok?(defenderInfo.protected?'Protected':'Needs attention'):'Check'),e(defenderInfo.ok?(defenderInfo.summary||''):`${priv} privacy item${priv===1?'':'s'} to review`),false],
       ['performance','Performance',`${st.filter(x=>x.enabled).length} startup apps`,`${(result.inventory?.maintenance?.tasks||[]).length} maintenance tasks ready`,false],
       ['applications','Applications',`${apps.length} apps`,'Uninstall and update',false],
-      ['clutter','My Clutter',fmt(cu.b),`selected · ${dup?liveItems(dup).filter(x=>!x.keep).length:0} duplicate copies found`,true]
+      ['clutter','My Clutter',countB(cu.b),`selected · ${dup?liveItems(dup).filter(x=>!x.keep).length:0} duplicate copies found`,true]
     ];
     const runBytes=cl.b+cu.b;
-    return `${banner()}<div class="sc-results-head"><div><span class="smart-eyebrow">Smart Scan finished in ${Number(result.duration_seconds||0).toFixed(1)} s</span><h2>${runBytes?`${fmt(runBytes)} ready to clean.`:'Your PC looks tidy.'}</h2><p>Review any tile to change what gets cleaned. Nothing happens until you press Clean.</p></div><div class="sc-actions"><button type="button" class="sc-primary sc-big" ${runBytes&&!cleaning?'':'disabled'} onclick="SmartCare.confirmClean()">Clean ${fmt(runBytes)}</button><button type="button" class="secondary" onclick="SmartCare.scan()">Scan again</button></div></div>
-    <div class="sc-tiles">${tiles.map(([m,t,v,sub,check])=>{const s=m==='cleanup'?cl:m==='clutter'?cu:null;return `<div class="sc-tile ${m}">${check?`<label class="sc-tile-check" title="Include in Clean"><input type="checkbox" ${s&&s.n?'checked':''} onchange="SmartCare.toggleModule('${m}',this.checked)"></label>`:''}<span class="sc-tile-art">${typeof careArtwork==='function'?careArtwork(m):icon(MODULE_INFO[m].icon,28)}</span><b class="sc-tile-title">${e(t)}</b><span class="sc-tile-value">${e(v)}</span><small>${e(sub)}</small><button type="button" class="secondary" onclick="navigatePage('${m}')">Review →</button></div>`}).join('')}</div>
-    <p class="small sc-footnote">${(result.notes||[]).map(e).join(' ')}</p>`;
+    return `${banner()}<section class="sc-results sc-stage"><div class="sc-results-head"><span class="smart-eyebrow">Smart Scan finished in ${Number(result.duration_seconds||0).toFixed(1)} s</span><h2>${runBytes?`${countB(runBytes)} ready to clean.`:'Your PC looks tidy.'}</h2><p>Review any tile to change what gets cleaned. Nothing happens until you press Run.</p></div>
+    <div class="sc-tiles">${tiles.map(([m,t,v,sub,check],i)=>{const s=m==='cleanup'?cl:m==='clutter'?cu:null;return `<div class="sc-tile ${m}" style="--i:${i}" data-tilt onclick="if(!event.target.closest('input,label,button'))navigatePage('${m}')">${check?`<label class="sc-tile-check" title="Include in Run"><input type="checkbox" ${s&&s.n?'checked':''} onchange="SmartCare.toggleModule('${m}',this.checked)"></label>`:''}<span class="sc-tile-art">${typeof careArtwork==='function'?careArtwork(m):icon(MODULE_INFO[m].icon,28)}</span><b class="sc-tile-title">${e(t)}</b><span class="sc-tile-value">${v}</span><small>${sub}</small><button type="button" class="secondary" onclick="navigatePage('${m}')">Review →</button></div>`}).join('')}</div>
+    <div class="sc-cta"><button type="button" class="sc-round run" ${runBytes&&!cleaning?'':'disabled'} onclick="SmartCare.confirmClean()" aria-label="Run cleanup"><span>Run</span></button><button type="button" class="sc-link" onclick="SmartCare.scan()">Scan again</button></div>
+    <p class="small sc-footnote">${(result.notes||[]).map(e).join(' ')}</p></section>`;
+  }
+  function cleanDetails(lc){
+    const items=lc.items||[];
+    return `<details class="sc-details"><summary>What happened</summary><ul>${items.map(r=>`<li><b>${e(r.label||r.id)}</b>: ${e(r.status)}${r.freed_bytes?' · freed '+fmt(r.freed_bytes):''}${r.recycled_bytes?' · recycled '+fmt(r.recycled_bytes):''}${r.detail?' · '+e(r.detail):''}</li>`).join('')}</ul></details>`;
+  }
+  function doneView(){
+    const lc=lastClean;
+    return `<section class="sc-done sc-stage"><svg class="sc-check" viewBox="0 0 120 120" aria-hidden="true"><circle cx="60" cy="60" r="52"/><path d="M38 62l15 15 30-34"/></svg>
+      <span class="smart-eyebrow">All done</span><h2>${lc.freed_bytes?`<span data-count-bytes="${lc.freed_bytes}">${fmt(lc.freed_bytes)}</span> freed.`:'Cleanup finished.'}</h2>
+      <p>${lc.recycled_bytes?`${fmt(lc.recycled_bytes)} of your files went to the Recycle Bin. Empty it when you are sure to free that space too. `:''}${(lc.skipped_files||0)?`${lc.skipped_files.toLocaleString()} file(s) were in use and were left in place.`:''}</p>
+      ${cleanDetails(lc)}<div class="sc-cta"><button type="button" class="sc-round" onclick="SmartCare.scan()"><span>Scan</span></button><button type="button" class="sc-link" onclick="SmartCare.showResults()">Back to results</button></div></section>`;
   }
 
   function categoryManager(module){
@@ -240,7 +262,7 @@ const SmartCare=(()=>{
   function modulePage(module){
     if(running)return progressView();
     if(!result)return `<div class="sc-card sc-invite"><div><b>Run Smart Scan to work on ${e(MODULE_INFO[module].title)}</b><p class="small">It finishes in seconds and lets you clean, switch off startup apps, uninstall and update apps from here.</p></div><button type="button" class="sc-primary" onclick="SmartCare.scan()">Smart Scan</button></div>${banner()}`;
-    const head=`<div class="sc-module-head"><div><span class="smart-eyebrow">Smart Care · ${e(MODULE_INFO[module].title)}</span></div><div class="sc-actions"><button type="button" class="secondary" onclick="navigatePage('home')">← Smart Scan results</button><button type="button" class="secondary" onclick="SmartCare.scan()">Scan again</button></div></div>`;
+    const head=`<div class="sc-module-head"><div class="sc-module-title"><span class="sc-module-art">${typeof careArtwork==='function'?careArtwork(module):''}</span><div><span class="smart-eyebrow">Smart Care</span><h2>${e(MODULE_INFO[module].title)}</h2></div></div><div class="sc-actions"><button type="button" class="secondary" onclick="navigatePage('home')">← Smart Scan results</button><button type="button" class="secondary" onclick="SmartCare.scan()">Scan again</button></div></div>`;
     const body=module==='protection'?protection():module==='performance'?performance():module==='applications'?applications():categoryManager(module);
     return head+banner()+body;
   }
@@ -251,17 +273,47 @@ const SmartCare=(()=>{
     const show=['home','cleanup','protection','performance','applications','clutter'].includes(currentModule);
     host.classList.toggle('hidden',!show);
     if(!show)return;
+    // While scanning, update the live parts only, so the orb animation and
+    // artwork keep running smoothly instead of restarting on every poll.
+    if(running&&host.querySelector('.sc-scanning .sc-orb:not(.cleaning)')){
+      const pct=progress&&progress.total?Math.round(100*(progress.done||0)/progress.total):0;
+      const lit=Math.min(SCAN_MODULES.length,Math.floor(pct/100*SCAN_MODULES.length+0.0001));
+      host.querySelector('.sc-orb').style.setProperty('--p',pct);
+      host.querySelector('.sc-orb-pct').textContent=pct+'%';
+      host.querySelector('.sc-scan-detail').textContent=progress?.detail||'';
+      host.querySelectorAll('.sc-light').forEach((el,i)=>{el.classList.toggle('done',i<lit);el.classList.toggle('active',i===lit);});
+      return;
+    }
+    const intro=q('#moduleIntro');
+    if(intro&&currentModule!=='home'&&(result||running))intro.classList.add('hidden');
     const y=window.scrollY;
     host.innerHTML=currentModule==='home'?home():modulePage(currentModule);
     if(keepScroll)window.scrollTo(0,y);
+    if(animateNext&&!keepScroll){animateNext=false;entrance(host);}
+  }
+  const reducedMotion=()=>typeof CareMotion!=='undefined'&&CareMotion.reduced();
+  // CleanMyMac-style entrance: staged fade/rise and numbers counting up.
+  function entrance(host){
+    if(reducedMotion())return;
+    host.classList.remove('sc-enter');void host.offsetWidth;host.classList.add('sc-enter');
+    const counters=host.querySelectorAll('[data-count-bytes]');
+    const start=performance.now(),dur=1100;
+    const ease=t=>1-Math.pow(1-t,3);
+    function frame(now){
+      const t=Math.min(1,(now-start)/dur);
+      counters.forEach(el=>{const target=Number(el.dataset.countBytes)||0;el.textContent=fmt(Math.round(target*ease(t)));});
+      if(t<1)requestAnimationFrame(frame);
+    }
+    if(counters.length)requestAnimationFrame(frame);
   }
   function onPage(name){currentModule=name;render();}
   function filter(v){view.query=v;render(true);const i=q('.sc-toolbar input[type=search]');if(i){i.focus();i.setSelectionRange(v.length,v.length);}}
   function appFilter(v){view.appQuery=v;render(true);const i=q('.sc-toolbar input[type=search]');if(i){i.focus();i.setSelectionRange(v.length,v.length);}}
   function appSortBy(v){view.appSort=v;render(true);}
   function dismiss(){error='';render(true);}
+  function showResults(){hideCleanBanner=true;lastClean=null;render();}
   async function resume(){const s=await api('/api/care/status');if(s.running){running=true;progress=s.progress;render();poll();}else if(s.has_result){const data=await api('/api/care/result');if(data.categories){applyResult(data);render();}}}
 
-  return {scan,cancel,toggle,toggleCategory,toggleModule,smartSelect,pick,confirmClean,runClean,closeDialog,startup,maintenance,defender,settings,uninstall,checkUpdates,updateApp,fullAudit,onPage,filter,appFilter,appSortBy,dismiss,resume,
+  return {scan,cancel,showResults,toggle,toggleCategory,toggleModule,smartSelect,pick,confirmClean,runClean,closeDialog,startup,maintenance,defender,settings,uninstall,checkUpdates,updateApp,fullAudit,onPage,filter,appFilter,appSortBy,dismiss,resume,
     hasResult:()=>!!result,_state:()=>({result,selected:[...selected],done:[...done],lastClean,running,error,notice})};
 })();

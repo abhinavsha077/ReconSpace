@@ -104,3 +104,12 @@ These could not be run on the Linux build host.
 7. Protection: Defender status matches Windows Security; Run quick scan starts a scan in Windows Security.
 8. Applications: Check for updates (needs winget); Update opens a winget window. Uninstall opens the app's own uninstaller.
 9. Full audit (Standard) on C:\: compare the elapsed time with 1.4 Deep on the same PC.
+
+## 1.5 desktop app — checks on Windows
+
+1. Run `Desktop\build-windows.bat` (or the GitHub Actions workflow) and install `ReconSpace-Setup-1.5.0.exe`. Expect a SmartScreen warning because the installer is not signed.
+2. Start ReconSpace from the Start menu: the splash appears, then the app. On Windows 11 the window background should be frosted glass showing the desktop blurred behind it; on Windows 10 it is solid dark.
+3. Title bar: drag the window by the top strip; minimise/maximise/close buttons work; double-click maximises.
+4. Smart Scan > Run > All done, then each module page. Watch for stutter in the scan orb and tile animations.
+5. Close the app and check Task Manager: no python.exe left running.
+6. Uninstall from Settings > Apps.

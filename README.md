@@ -67,6 +67,9 @@ ReconSpace synthesizes the guided ergonomics of modern system care tools with st
 
 ## ⚡ Quick Start
 
+### Option 0: Windows desktop app (installer)
+Build `ReconSpace-Setup-1.5.0.exe` with `Desktop\build-windows.bat` (needs Node.js 20+) or the manual **Windows desktop installer** GitHub Actions workflow, then install it. It opens ReconSpace in its own glass window with no browser. See [Desktop/README.md](Desktop/README.md).
+
 ### Option 1: Double-Click Launcher
 Double-click `run_reconspace.bat` in the project root to launch the dashboard:
 ```cmd

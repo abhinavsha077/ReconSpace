@@ -880,7 +880,8 @@ function applyPage(name,updateHistory=true){
   document.body.dataset.page=name;
   $('#pageTitle').textContent=page.title;
   $$('button[data-page]').forEach(el=>{el.classList.toggle('active',el.dataset.page===name);if(el.classList.contains('rail-item')){if(el.dataset.page===name)el.setAttribute('aria-current','page');else el.removeAttribute('aria-current');}});
-  $('#scanComposer').classList.toggle('hidden',name==='home'?(scanRunning||!!REPORT):name!=='settings');
+  // Smart Care owns the home screen; the full-audit composer lives on Scan settings.
+  $('#scanComposer').classList.toggle('hidden',name!=='settings');
   $('#liveMonitor').classList.toggle('hidden',name!=='home'||!scanRunning);
   $('#careResults').classList.toggle('hidden',name!=='home'||!REPORT||scanRunning);
   (name==='home'?$('#welcomeActions'):$('#scanSlot')).appendChild($('#scan'));
@@ -3324,7 +3325,7 @@ poll();
 SmartCare.resume();
 </script>
 </body>
-</html>'''.replace("__PROFILES__", profiles).replace("__VERSION__", __version__).replace("__CARE_CSS__", "\n".join(files("reconspace").joinpath("assets", name).read_text(encoding="utf-8") for name in ("care.css", "experience.css", "care-flow.css", "smart-care.css"))).replace("__CARE_MOTION__", files("reconspace").joinpath("assets/care-motion.js").read_text(encoding="utf-8")).replace("__SPACE_LENS__", files("reconspace").joinpath("assets/space-lens.js").read_text(encoding="utf-8")).replace("__CARE_FLOW__", files("reconspace").joinpath("assets/care-flow.js").read_text(encoding="utf-8")).replace("__SMART_CARE__", files("reconspace").joinpath("assets/smart-care.js").read_text(encoding="utf-8"))
+</html>'''.replace("__PROFILES__", profiles).replace("__VERSION__", __version__).replace("__CARE_CSS__", "\n".join(files("reconspace").joinpath("assets", name).read_text(encoding="utf-8") for name in ("care.css", "experience.css", "care-flow.css", "smart-care.css", "desktop-shell.css"))).replace("__CARE_MOTION__", files("reconspace").joinpath("assets/care-motion.js").read_text(encoding="utf-8")).replace("__SPACE_LENS__", files("reconspace").joinpath("assets/space-lens.js").read_text(encoding="utf-8")).replace("__CARE_FLOW__", files("reconspace").joinpath("assets/care-flow.js").read_text(encoding="utf-8")).replace("__SMART_CARE__", files("reconspace").joinpath("assets/smart-care.js").read_text(encoding="utf-8"))
 
 
 class Handler(BaseHTTPRequestHandler):
