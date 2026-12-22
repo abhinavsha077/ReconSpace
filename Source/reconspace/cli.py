@@ -95,7 +95,7 @@ def _main() -> None:
 
     scan_p = sub.add_parser("scan", help="Run a terminal audit")
     scan_p.add_argument("--root", default="C:\\")
-    scan_p.add_argument("--profile", choices=sorted(PROFILE_DEFAULTS), default="deep")
+    scan_p.add_argument("--profile", choices=sorted(PROFILE_DEFAULTS), default="standard")
     scan_p.add_argument("--duplicate-min-mb", type=_duplicate_mb, default=None, help="Override profile duplicate minimum threshold")
     scan_p.add_argument("--duplicate-max-mb", type=_duplicate_mb, default=None, help="Override profile duplicate maximum hash size")
     scan_p.add_argument("--hash-stateful-files", action="store_true", help="Expert opt-in: hash VM/forensic/dump formats for duplicates (heavy I/O)")

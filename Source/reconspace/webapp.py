@@ -293,7 +293,7 @@ def _html() -> str:
     </div>
   </div>
   <div id="welcomeActions" class="welcome-actions">
-    <button type="button" class="scope-choice" onclick="navigatePage('settings')"><span id="scopeSummary">C:\ · Deep audit</span><span>Change scope ›</span></button>
+    <button type="button" class="scope-choice" onclick="navigatePage('settings')"><span id="scopeSummary">C:\ · Standard audit</span><span>Change scope ›</span></button>
     <p class="welcome-note">An audit only. Your files stay exactly where they are.</p>
   </div>
   <div class="care-strip" aria-label="Smart Audit coverage">
@@ -346,8 +346,8 @@ def _html() -> str:
       <label for="profile">Profile</label>
       <select id="profile">
         <option value="quick">Quick (fast triage)</option>
-        <option value="standard">Standard (balanced)</option>
-        <option value="deep" selected>Deep (recommended)</option>
+        <option value="standard" selected>Standard (recommended)</option>
+        <option value="deep">Deep (slower, more evidence)</option>
         <option value="forensics">Forensics (full evidence)</option>
       </select>
     </div>
@@ -3462,7 +3462,7 @@ class Handler(BaseHTTPRequestHandler):
             if not os.path.isdir(root):
                 self._send_text(f"scan root is not a directory: {root}", 400)
                 return
-            profile = str(body.get("profile") or "deep")
+            profile = str(body.get("profile") or "standard")
             if profile not in PROFILE_DEFAULTS:
                 self._send_text("invalid scan profile", 400)
                 return
