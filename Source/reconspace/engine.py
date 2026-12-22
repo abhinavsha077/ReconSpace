@@ -328,9 +328,13 @@ def run_audit(
                 return None
             while True:
                 check_cancel()
+                if fut.done():
+                    return fut.result()
                 try:
                     return fut.result(timeout=0.25)
                 except TimeoutError:
+                    if fut.done():
+                        return fut.result()
                     with background_lock:
                         snapshot = dict(background_progress)
                     payload = {"phase": phase, "detail": detail}
