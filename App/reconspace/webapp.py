@@ -23,6 +23,7 @@ from .ai_advisor import (
 from .duplicates import DuplicateScanCancelled
 from .engine import AuditConfig, PROFILE_DEFAULTS, run_audit
 from .scanner import ScanCancelled
+from . import carehost, careactions, smartcare
 
 
 def _scope_contains(root: str, candidate: str) -> bool:
@@ -71,6 +72,33 @@ class AuditState:
 
 
 STATE = AuditState()
+
+
+class CareState:
+    """Smart Care scan and action state (separate from the full audit)."""
+
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self.running = False
+        self.cleaning = False
+        self.progress: dict = {"phase": "idle"}
+        self.result: smartcare.SmartScanResult | None = None
+        self.last_clean: dict | None = None
+        self.error = ""
+        self.cancel_event = threading.Event()
+
+    def snapshot(self) -> dict:
+        with self.lock:
+            return {
+                "running": self.running,
+                "cleaning": self.cleaning,
+                "progress": dict(self.progress),
+                "has_result": self.result is not None,
+                "error": self.error,
+            }
+
+
+CARE = CareState()
 TOKEN = secrets.token_urlsafe(24)
 
 
@@ -262,7 +290,7 @@ def _html() -> str:
   </nav>
   <div class="badges">
     <button type="button" class="assistant-card" data-page="ai" title="Open AI Audit Advisor"><span class="assistant-orb" style="background:linear-gradient(135deg,#9cd8e4,#38bdf8)"><svg viewBox="0 0 24 24" width="18" height="18"><use href="#cmm-ico-ai"/></svg></span><span><b>✦ AI Advisor</b><small id="topAiSub">Intelligent system review</small></span><span style="font-size:18px;color:var(--text-dim)">›</span></button>
-    <span class="badge">● READ-ONLY ENGINE</span>
+    <span class="badge">● CLEANS ONLY WHAT YOU SELECT</span>
     <button type="button" class="rail-item" data-page="settings"><span class="rail-icon"><svg viewBox="0 0 24 24" width="18" height="18"><use href="#cmm-ico-settings"/></svg></span><span>Scan settings</span></button>
   </div>
 </header>
@@ -277,6 +305,7 @@ def _html() -> str:
 </div>
 
 <div id="moduleIntro" class="hidden"></div>
+<section id="smartCare" class="hidden" aria-label="Smart Care"></section>
 <nav id="flowNavigation" class="flow-navigation hidden" aria-label="Review navigation"></nav>
 <div id="flowContent" class="hidden"></div>
 <dialog id="flowDialog" aria-label="Review and scan confirmation"></dialog>
@@ -293,8 +322,8 @@ def _html() -> str:
     </div>
   </div>
   <div id="welcomeActions" class="welcome-actions">
-    <button type="button" class="scope-choice" onclick="navigatePage('settings')"><span id="scopeSummary">C:\ · Deep audit</span><span>Change scope ›</span></button>
-    <p class="welcome-note">An audit only. Your files stay exactly where they are.</p>
+    <button type="button" class="scope-choice" onclick="navigatePage('settings')"><span id="scopeSummary">C:\ · Standard audit</span><span>Change scope ›</span></button>
+    <p class="welcome-note">Full audit maps the whole drive and changes nothing. For a quick clean, use Smart Scan above.</p>
   </div>
   <div class="care-strip" aria-label="Smart Audit coverage">
     <div class="care-tile cleanup" tabindex="0" role="button" onclick="navigatePage('cleanup')">
@@ -346,8 +375,8 @@ def _html() -> str:
       <label for="profile">Profile</label>
       <select id="profile">
         <option value="quick">Quick (fast triage)</option>
-        <option value="standard">Standard (balanced)</option>
-        <option value="deep" selected>Deep (recommended)</option>
+        <option value="standard" selected>Standard (recommended)</option>
+        <option value="deep">Deep (slower, more evidence)</option>
         <option value="forensics">Forensics (full evidence)</option>
       </select>
     </div>
@@ -558,6 +587,7 @@ const PROFILE_DEFAULTS=__PROFILES__;
 __CARE_MOTION__
 __SPACE_LENS__
 __CARE_FLOW__
+__SMART_CARE__
 const token=(()=>{const supplied=new URLSearchParams(location.search).get('token')||'';try{if(supplied)sessionStorage.setItem('rs_session',supplied);return supplied||sessionStorage.getItem('rs_session')||'';}catch{return supplied;}})();
 if(token)history.replaceState(null,'',location.pathname+location.hash);
 let REPORT=null,currentView='overview',previousReport=null,pollFailures=0;
@@ -850,14 +880,15 @@ function applyPage(name,updateHistory=true){
   document.body.dataset.page=name;
   $('#pageTitle').textContent=page.title;
   $$('button[data-page]').forEach(el=>{el.classList.toggle('active',el.dataset.page===name);if(el.classList.contains('rail-item')){if(el.dataset.page===name)el.setAttribute('aria-current','page');else el.removeAttribute('aria-current');}});
-  $('#scanComposer').classList.toggle('hidden',name==='home'?(scanRunning||!!REPORT):name!=='settings');
+  // Smart Care owns the home screen; the full-audit composer lives on Scan settings.
+  $('#scanComposer').classList.toggle('hidden',name!=='settings');
   $('#liveMonitor').classList.toggle('hidden',name!=='home'||!scanRunning);
   $('#careResults').classList.toggle('hidden',name!=='home'||!REPORT||scanRunning);
   (name==='home'?$('#welcomeActions'):$('#scanSlot')).appendChild($('#scan'));
   $('#scopeSummary').textContent=$('#root').value+' · '+$('#profile').value+' audit';
   const intro=$('#moduleIntro');
   intro.classList.toggle('hidden',name==='home'||name==='settings');
-  intro.innerHTML=`<section class="module-banner"><span class="module-symbol">${careArtwork(name)}</span><div><h2>${page.title}</h2><p>${page.description}</p></div><button type="button" class="secondary" onclick="navigatePage('settings')">Configure scan</button></section>${!REPORT?(name==='ai'?getPreScanHub(name):moduleWelcome(name)):''}`;
+  intro.innerHTML=`<section class="module-banner"><span class="module-symbol">${careArtwork(name)}</span><div><h2>${page.title}</h2><p>${page.description}</p></div><button type="button" class="secondary" onclick="navigatePage('settings')">Configure scan</button></section>${!REPORT?(name==='ai'?getPreScanHub(name):(SmartCare.hasResult()?'':moduleWelcome(name))):''}`;
   $('#summary').classList.toggle('hidden',!REPORT||name==='settings'||name==='home');
   $$('.tab').forEach(el=>el.classList.toggle('hidden',!page.views.includes(el.dataset.view)));
   const guided=CareFlow.enterPage(name);
@@ -865,6 +896,7 @@ function applyPage(name,updateHistory=true){
   if(name==='settings')$('.advanced').open=true;
   else if(name==='home')$('.advanced').open=false;
   if(updateHistory&&location.hash!=='#'+name)history.pushState(null,'','#'+name);
+  SmartCare.onPage(name);
 
   window.scrollTo({top:0,behavior:'instant'});
 }
@@ -2182,7 +2214,7 @@ function performanceHub(){
           <div class="recipe-box">
             <span class="recipe-code">Clear-DnsClientCache</span>
             <button type="button" class="secondary" style="font-size:11px;padding:3px 8px" onclick="copyPath(this, 'Clear-DnsClientCache')">Copy</button>
-          </div>
+          <button type="button" style="font-size:11px;padding:3px 10px;margin-left:6px" onclick="SmartCare.maintenance('flush_dns','Flush DNS cache',false)">Run</button></div>
         </div>
 
         <div class="hub-card">
@@ -2191,7 +2223,7 @@ function performanceHub(){
           <div class="recipe-box">
             <span class="recipe-code">Optimize-Volume -DriveLetter C -Defrag -Verbose</span>
             <button type="button" class="secondary" style="font-size:11px;padding:3px 8px" onclick="copyPath(this, 'Optimize-Volume -DriveLetter C -Defrag -Verbose')">Copy</button>
-          </div>
+          <button type="button" style="font-size:11px;padding:3px 10px;margin-left:6px" onclick="SmartCare.maintenance('optimize_drives','Optimize drives (TRIM)',true)">Run</button></div>
         </div>
 
         <div class="hub-card">
@@ -2200,7 +2232,7 @@ function performanceHub(){
           <div class="recipe-box">
             <span class="recipe-code">dism.exe /Online /Cleanup-Image /AnalyzeComponentStore</span>
             <button type="button" class="secondary" style="font-size:11px;padding:3px 8px" onclick="copyPath(this, 'dism.exe /Online /Cleanup-Image /AnalyzeComponentStore')">Copy</button>
-          </div>
+          <button type="button" style="font-size:11px;padding:3px 10px;margin-left:6px" onclick="SmartCare.maintenance('component_cleanup','Clean up Windows component store',true)">Clean up store</button></div>
         </div>
 
         <div class="hub-card">
@@ -2209,7 +2241,7 @@ function performanceHub(){
           <div class="recipe-box">
             <span class="recipe-code">DISM.exe /Online /Cleanup-Image /RestoreHealth</span>
             <button type="button" class="secondary" style="font-size:11px;padding:3px 8px" onclick="copyPath(this, 'DISM.exe /Online /Cleanup-Image /RestoreHealth')">Copy</button>
-          </div>
+          <button type="button" style="font-size:11px;padding:3px 10px;margin-left:6px" onclick="SmartCare.maintenance('repair_image','Repair Windows image (DISM)',true)">Run</button></div>
         </div>
 
         <div class="hub-card">
@@ -2218,7 +2250,7 @@ function performanceHub(){
           <div class="recipe-box">
             <span class="recipe-code">sfc /scannow</span>
             <button type="button" class="secondary" style="font-size:11px;padding:3px 8px" onclick="copyPath(this, 'sfc /scannow')">Copy</button>
-          </div>
+          <button type="button" style="font-size:11px;padding:3px 10px;margin-left:6px" onclick="SmartCare.maintenance('system_file_check','Repair system files (SFC)',true)">Run</button></div>
         </div>
 
         <div class="hub-card">
@@ -3290,9 +3322,10 @@ $('#profile').onchange=profileHint;
 initTabs();
 profileHint();
 poll();
+SmartCare.resume();
 </script>
 </body>
-</html>'''.replace("__PROFILES__", profiles).replace("__VERSION__", __version__).replace("__CARE_CSS__", "\n".join(files("reconspace").joinpath("assets", name).read_text(encoding="utf-8") for name in ("care.css", "experience.css", "care-flow.css"))).replace("__CARE_MOTION__", files("reconspace").joinpath("assets/care-motion.js").read_text(encoding="utf-8")).replace("__SPACE_LENS__", files("reconspace").joinpath("assets/space-lens.js").read_text(encoding="utf-8")).replace("__CARE_FLOW__", files("reconspace").joinpath("assets/care-flow.js").read_text(encoding="utf-8"))
+</html>'''.replace("__PROFILES__", profiles).replace("__VERSION__", __version__).replace("__CARE_CSS__", "\n".join(files("reconspace").joinpath("assets", name).read_text(encoding="utf-8") for name in ("care.css", "experience.css", "care-flow.css", "smart-care.css", "desktop-shell.css"))).replace("__CARE_MOTION__", files("reconspace").joinpath("assets/care-motion.js").read_text(encoding="utf-8")).replace("__SPACE_LENS__", files("reconspace").joinpath("assets/space-lens.js").read_text(encoding="utf-8")).replace("__CARE_FLOW__", files("reconspace").joinpath("assets/care-flow.js").read_text(encoding="utf-8")).replace("__SMART_CARE__", files("reconspace").joinpath("assets/smart-care.js").read_text(encoding="utf-8"))
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -3362,6 +3395,17 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 self._send_json(report)
             return
+        if parsed.path == "/api/care/status":
+            self._send_json(CARE.snapshot())
+            return
+        if parsed.path == "/api/care/result":
+            with CARE.lock:
+                result = CARE.result
+            if result is None:
+                self._send_json({"error": "no smart scan yet"}, 404)
+            else:
+                self._send_json(result.to_dict())
+            return
         if parsed.path == "/api/ai-prompt":
             with STATE.lock:
                 report = STATE.report
@@ -3370,6 +3414,128 @@ class Handler(BaseHTTPRequestHandler):
             sys_prompt, user_prompt, summary = build_advisor_prompt(report, redact=True)
             combined = f"--- SYSTEM PROMPT ---\n{sys_prompt}\n\n--- USER PROMPT ---\n{user_prompt}\n"
             self._send_json({"prompt": combined, "sanitization": summary})
+            return
+        self._send_json({"error": "not found"}, 404)
+
+    def _read_json_body(self, limit: int = 256 * 1024) -> dict | None:
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            length = -1
+        if length < 0 or length > limit:
+            self._send_text("request body too large", 413)
+            return None
+        try:
+            body = json.loads(self.rfile.read(length) or b"{}", parse_constant=_reject_json_constant) if length else {}
+        except (ValueError, json.JSONDecodeError):
+            self._send_text("invalid JSON body", 400)
+            return None
+        if not isinstance(body, dict):
+            self._send_text("request body must be a JSON object", 400)
+            return None
+        return body
+
+    def _care_post(self, path: str) -> None:
+        body = self._read_json_body()
+        if body is None:
+            return
+        if path == "/api/care/scan":
+            with CARE.lock:
+                if CARE.running or CARE.cleaning:
+                    self._send_json({"ok": False, "error": "Smart Scan or cleanup is already running"}, 409)
+                    return
+                CARE.running = True
+                CARE.error = ""
+                CARE.cancel_event.clear()
+                CARE.progress = {"phase": "smart_scan", "done": 0, "total": 1, "detail": "Starting…"}
+
+            def worker() -> None:
+                def progress(p: dict) -> None:
+                    with CARE.lock:
+                        CARE.progress = p
+                try:
+                    result = smartcare.run_smart_scan(progress=progress, cancel=CARE.cancel_event.is_set)
+                    with CARE.lock:
+                        CARE.result = result
+                        CARE.progress = {"phase": "done", "duration_seconds": result.duration_seconds}
+                except smartcare.SmartScanCancelled:
+                    with CARE.lock:
+                        CARE.progress = {"phase": "cancelled"}
+                except Exception as exc:  # UI boundary
+                    with CARE.lock:
+                        CARE.error = f"{type(exc).__name__}: {exc}"
+                        CARE.progress = {"phase": "failed"}
+                finally:
+                    with CARE.lock:
+                        CARE.running = False
+
+            threading.Thread(target=worker, daemon=True, name="ReconSpaceSmartScan").start()
+            self._send_json({"ok": True}, 202)
+            return
+        if path == "/api/care/cancel":
+            CARE.cancel_event.set()
+            self._send_json({"ok": True})
+            return
+        if path == "/api/care/clean":
+            ids = body.get("item_ids")
+            if not isinstance(ids, list) or not all(isinstance(x, str) and len(x) <= 64 for x in ids) or len(ids) > 5000:
+                self._send_text("item_ids must be a list of item id strings", 400)
+                return
+            dry_run = bool(body.get("dry_run", False))
+            with CARE.lock:
+                if CARE.running or CARE.cleaning:
+                    self._send_json({"ok": False, "error": "Smart Scan or cleanup is already running"}, 409)
+                    return
+                result = CARE.result
+                if result is None:
+                    self._send_json({"ok": False, "error": "Run Smart Scan first"}, 409)
+                    return
+                if body.get("scan_id") != result.scan_id:
+                    self._send_json({"ok": False, "error": "These results are out of date. Run Smart Scan again."}, 409)
+                    return
+                CARE.cleaning = True
+            try:
+                outcome = careactions.clean_selected(result, ids, dry_run=dry_run)
+                with CARE.lock:
+                    CARE.last_clean = outcome
+            except Exception as exc:  # UI boundary
+                outcome = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+            finally:
+                with CARE.lock:
+                    CARE.cleaning = False
+            self._send_json(outcome)
+            return
+        if path == "/api/care/startup":
+            item_id = body.get("id")
+            if not isinstance(item_id, str) or len(item_id) > 400:
+                self._send_text("invalid startup item id", 400)
+                return
+            self._send_json(carehost.set_startup_enabled(item_id, bool(body.get("enabled"))))
+            return
+        if path == "/api/care/uninstall":
+            app_id = body.get("id")
+            if not isinstance(app_id, str) or len(app_id) > 400:
+                self._send_text("invalid application id", 400)
+                return
+            self._send_json(carehost.uninstall_application(app_id))
+            return
+        if path == "/api/care/maintenance":
+            self._send_json(carehost.run_maintenance(str(body.get("id") or "")))
+            return
+        if path == "/api/care/defender":
+            self._send_json(carehost.defender_action(str(body.get("action") or "")))
+            return
+        if path == "/api/care/app-updates":
+            self._send_json(carehost.check_app_updates())
+            return
+        if path == "/api/care/app-update":
+            self._send_json(carehost.update_app(str(body.get("id") or "")))
+            return
+        if path == "/api/care/startup-list":
+            self._send_json(carehost.list_startup_items())
+            return
+        if path == "/api/care/settings":
+            self._send_json(carehost.open_settings_page(str(body.get("page") or "")))
             return
         self._send_json({"error": "not found"}, 404)
 
@@ -3441,6 +3607,10 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_json({"ok": False, "error": str(exc)}, 500)
                 return
 
+        if parsed.path.startswith("/api/care/"):
+            self._care_post(parsed.path)
+            return
+
         if parsed.path != "/api/scan":
             self._send_json({"error": "not found"}, 404)
             return
@@ -3462,7 +3632,7 @@ class Handler(BaseHTTPRequestHandler):
             if not os.path.isdir(root):
                 self._send_text(f"scan root is not a directory: {root}", 400)
                 return
-            profile = str(body.get("profile") or "deep")
+            profile = str(body.get("profile") or "standard")
             if profile not in PROFILE_DEFAULTS:
                 self._send_text("invalid scan profile", 400)
                 return
@@ -3601,9 +3771,9 @@ def serve(host: str = "127.0.0.1", port: int = 8765, open_browser: bool = True) 
     actual_host, actual_port = server.server_address[:2]
     shown_host = "127.0.0.1" if actual_host in {"0.0.0.0", "::"} else actual_host
     url = f"http://{shown_host}:{actual_port}/?token={TOKEN}"
-    print("ReconSpace read-only UI:")
+    print("ReconSpace UI:")
     print(url)
-    print("No cleanup/removal endpoint exists. Reports persist only when you explicitly export them.")
+    print("The full audit is read-only. Smart Care cleans only the items you select and confirm. Reports persist only when you export them.")
     if open_browser:
         threading.Timer(0.35, lambda: webbrowser.open(url)).start()
     try:

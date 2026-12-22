@@ -224,24 +224,62 @@ def scan_filesystem(
     last_progress = 0
     entries_since_cancel_check = 0
 
+    # Hot-loop constants. The per-file path below is the single most executed
+    # code in ReconSpace, so it avoids pathlib, dataclass construction and
+    # repeated attribute lookups unless a file can actually be retained.
+    cloud_mask = (
+        FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_OFFLINE
+        | FILE_ATTRIBUTE_RECALL_ON_OPEN | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS
+    )
+    offline_mask = FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_RECALL_ON_OPEN | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS
+    now_ts = time.time()
+    day = 86400.0
+    age_edges = (
+        (now_ts - 7 * day, "<7d"), (now_ts - 30 * day, "7-30d"), (now_ts - 90 * day, "30-90d"),
+        (now_ts - 365 * day, "90-365d"), (now_ts - 730 * day, "1-2y"),
+    )
+    top_limit = config.top_files
+    interesting_min = config.interesting_file_min_bytes
+    interesting_limit = config.max_interesting_files
+    duplicate_min = config.duplicate_min_bytes
+    duplicate_max = config.duplicate_max_bytes
+    hash_stateful = config.hash_stateful_files
+    collect_markers = config.collect_project_markers
+    progress_every = config.progress_every_files
+    S_ISDIR = statmod.S_ISDIR
+    S_ISREG = statmod.S_ISREG
+    S_ISLNK = statmod.S_ISLNK
+    heappush = heapq.heappush
+    heapreplace = heapq.heapreplace
+    has_exclusions = bool(excluded_norm)
+    normcase = os.path.normcase
+
+    def child_excluded(path: str) -> bool:
+        # Children are built from an already-normalised root, so only case
+        # folding is needed; full _norm() per directory was a measurable cost.
+        n = normcase(path)
+        for ex in excluded_norm:
+            if n == ex or n.startswith(ex + os.sep):
+                return True
+        return False
+
+    root_st = None
+    try:
+        root_st = os.stat(root, follow_symlinks=False)
+        dir_mtimes[root] = float(root_st.st_mtime)
+    except OSError:
+        pass
+
     while stack:
         if cancel and cancel():
             stats.scan_cancelled = True
             raise ScanCancelled("Scan cancelled by user")
 
         directory = stack.pop()
-        if directory != root and is_excluded(directory):
-            if len(excluded_seen) < config.max_errors:
-                excluded_seen.append(directory)
-            continue
-
         stats.directories_seen += 1
+        child_depth = depth_map.get(directory, 0) + 1
+        direct_total = 0
         try:
-            try:
-                dir_mtimes[directory] = os.stat(directory, follow_symlinks=False).st_mtime
-            except OSError:
-                pass
-
             with os.scandir(directory) as it:
                 for entry in it:
                     entries_since_cancel_check += 1
@@ -253,22 +291,22 @@ def scan_filesystem(
                     try:
                         st = entry.stat(follow_symlinks=False)
                         mode = st.st_mode
-                        attrs = _file_attributes(st)
-                        is_reparse = _has_attr(attrs, FILE_ATTRIBUTE_REPARSE_POINT)
+                        attrs = int(getattr(st, "st_file_attributes", 0) or 0)
+                        is_reparse = bool(attrs & FILE_ATTRIBUTE_REPARSE_POINT)
 
-                        if statmod.S_ISDIR(mode):
+                        if S_ISDIR(mode):
                             # Directory reparse points/junctions can cycle or alias a
                             # tree. Record coverage impact and never traverse them.
-                            if is_reparse or entry.is_symlink():
+                            if is_reparse:
                                 stats.reparse_points_skipped += 1
                                 continue
                             child = entry.path
-                            if config.collect_project_markers and entry.name.lower() in PROJECT_MARKER_DIR_NAMES:
+                            if collect_markers and entry.name.lower() in PROJECT_MARKER_DIR_NAMES:
                                 markers = project_markers[directory]
                                 marker = entry.name + "/"
                                 if marker not in markers and len(markers) < 24:
                                     markers.append(marker)
-                            if is_excluded(child):
+                            if has_exclusions and child_excluded(child):
                                 if len(excluded_seen) < config.max_errors:
                                     excluded_seen.append(child)
                                 continue
@@ -276,92 +314,114 @@ def scan_filesystem(
                                 direct_sizes[child] = 0
                                 dir_mtimes[child] = float(st.st_mtime)
                                 parent_map[child] = directory
-                                depth_map[child] = depth_map.get(directory, 0) + 1
+                                depth_map[child] = child_depth
                                 stack.append(child)
                             continue
 
                         # Symlinks/special devices are not opened or counted as file
                         # content. Reparse regular files (notably cloud placeholders)
                         # are counted by metadata but never content-hashed.
-                        if not statmod.S_ISREG(mode):
-                            if is_reparse or entry.is_symlink():
+                        if not S_ISREG(mode):
+                            if is_reparse or S_ISLNK(mode):
                                 stats.reparse_points_skipped += 1
                             continue
 
-                        size = int(st.st_size)
+                        size = st.st_size
                         stats.files_seen += 1
                         stats.bytes_seen += size
-                        direct_sizes[directory] = direct_sizes.get(directory, 0) + size
+                        direct_total += size
 
-                        ext = Path(entry.name).suffix.lower()
-                        identity = _file_identity(st)
-                        link_count = max(1, int(getattr(st, "st_nlink", 1) or 1))
-                        if link_count > 1 and identity:
-                            if identity in hardlink_seen:
-                                stats.hardlink_aliases_seen += 1
-                                stats.hardlink_duplicate_logical_bytes += size
-                            else:
-                                hardlink_seen.add(identity)
+                        name = entry.name
+                        dot = name.rfind(".")
+                        ext = name[dot:].lower() if 0 < dot < len(name) - 1 else ""
+                        link_count = st.st_nlink or 1
+                        identity = ""
+                        if link_count > 1:
+                            identity = _file_identity(st)
+                            if identity:
+                                if identity in hardlink_seen:
+                                    stats.hardlink_aliases_seen += 1
+                                    stats.hardlink_duplicate_logical_bytes += size
+                                else:
+                                    hardlink_seen.add(identity)
 
-                        offline = _has_attr(attrs, FILE_ATTRIBUTE_OFFLINE) or _has_attr(attrs, FILE_ATTRIBUTE_RECALL_ON_OPEN) or _has_attr(attrs, FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS)
+                        offline = bool(attrs & offline_mask)
                         if offline:
                             stats.cloud_or_offline_files += 1
                         if is_reparse:
                             stats.reparse_files_counted += 1
 
-                        eligible = _hash_eligible(attrs, ext, size, config)
-                        blocks = getattr(st, "st_blocks", None)
-                        stat_allocated = int(blocks) * 512 if isinstance(blocks, int) and blocks >= 0 else None
-                        rec = FileRecord(
-                            path=entry.path,
-                            size_bytes=size,
-                            modified_ts=float(st.st_mtime),
-                            created_ts=float(getattr(st, "st_ctime", 0.0) or 0.0) or None,
-                            extension=ext,
-                            file_identity=identity,
-                            link_count=link_count,
-                            allocated_bytes=stat_allocated,
-                            file_attributes=attrs,
-                            is_reparse=is_reparse,
-                            is_offline=offline,
-                            is_sparse=_has_attr(attrs, FILE_ATTRIBUTE_SPARSE_FILE),
-                            is_compressed=_has_attr(attrs, FILE_ATTRIBUTE_COMPRESSED),
-                            content_hash_eligible=eligible,
-                        )
-                        serial += 1
-                        _push_largest(top_file_heap, config.top_files, size, serial, rec)
+                        mtime = st.st_mtime
+                        ext_row = extension_counts[ext or "(no extension)"]
+                        ext_row[0] += 1
+                        ext_row[1] += size
+                        if not mtime:
+                            age_key = "unknown"
+                        else:
+                            age_key = ">2y"
+                            for edge, bucket in age_edges:
+                                if mtime > edge:
+                                    age_key = bucket
+                                    break
+                        age_row = age_counts[age_key]
+                        age_row[0] += 1
+                        age_row[1] += size
 
-                        ext_key = ext or "(no extension)"
-                        extension_counts[ext_key][0] += 1
-                        extension_counts[ext_key][1] += size
-                        age_key = _age_bucket(rec.modified_ts)
-                        age_counts[age_key][0] += 1
-                        age_counts[age_key][1] += size
+                        wants_top = top_limit > 0 and (len(top_file_heap) < top_limit or size > top_file_heap[0][0])
+                        wants_interesting = size >= interesting_min
+                        wants_duplicate = size >= duplicate_min
+                        if wants_top or wants_interesting or wants_duplicate:
+                            eligible = not (attrs & cloud_mask) and not (
+                                duplicate_max is not None and size > duplicate_max
+                            ) and (hash_stateful or ext not in STATEFUL_HASH_EXTENSIONS)
+                            if wants_duplicate:
+                                if eligible:
+                                    duplicate_candidates[size].append(entry.path)
+                                else:
+                                    stats.duplicate_hash_policy_skipped_files += 1
+                                    stats.duplicate_hash_policy_skipped_bytes += size
+                            if wants_top or wants_interesting:
+                                if not identity:
+                                    identity = _file_identity(st)
+                                blocks = getattr(st, "st_blocks", None)
+                                rec = FileRecord(
+                                    path=entry.path,
+                                    size_bytes=size,
+                                    modified_ts=float(mtime),
+                                    created_ts=float(getattr(st, "st_ctime", 0.0) or 0.0) or None,
+                                    extension=ext,
+                                    file_identity=identity,
+                                    link_count=link_count,
+                                    allocated_bytes=int(blocks) * 512 if isinstance(blocks, int) and blocks >= 0 else None,
+                                    file_attributes=attrs,
+                                    is_reparse=is_reparse,
+                                    is_offline=offline,
+                                    is_sparse=bool(attrs & FILE_ATTRIBUTE_SPARSE_FILE),
+                                    is_compressed=bool(attrs & FILE_ATTRIBUTE_COMPRESSED),
+                                    content_hash_eligible=eligible,
+                                )
+                                serial += 1
+                                if wants_top:
+                                    item = (size, serial, rec)
+                                    if len(top_file_heap) < top_limit:
+                                        heappush(top_file_heap, item)
+                                    else:
+                                        heapreplace(top_file_heap, item)
+                                # Retain a bounded set of *all* large files, not only a
+                                # hard-coded extension allowlist, so declarative rule
+                                # packs can match arbitrary extensions.
+                                if wants_interesting:
+                                    stats.metadata_candidate_files_seen += 1
+                                    _push_largest(interesting_heap, interesting_limit, size, serial, rec)
 
-                        if size >= config.duplicate_min_bytes:
-                            if eligible:
-                                duplicate_candidates[size].append(entry.path)
-                            else:
-                                stats.duplicate_hash_policy_skipped_files += 1
-                                stats.duplicate_hash_policy_skipped_bytes += size
-
-                        # Retain a bounded set of *all* large files, not only a
-                        # hard-coded extension allowlist. Declarative rule packs
-                        # can match arbitrary extensions (for example
-                        # .crdownload), and extension-gating here made otherwise
-                        # valid file rules silently unreachable.
-                        if size >= config.interesting_file_min_bytes:
-                            stats.metadata_candidate_files_seen += 1
-                            _push_largest(interesting_heap, config.max_interesting_files, size, serial, rec)
-
-                        if config.collect_project_markers:
-                            lower_name = entry.name.lower()
+                        if collect_markers:
+                            lower_name = name.lower()
                             if lower_name in PROJECT_MARKER_NAMES or ext in PROJECT_MARKER_EXTENSIONS:
                                 markers = project_markers[directory]
-                                if entry.name not in markers and len(markers) < 24:
-                                    markers.append(entry.name)
+                                if name not in markers and len(markers) < 24:
+                                    markers.append(name)
 
-                        if progress and stats.files_seen - last_progress >= config.progress_every_files:
+                        if progress and stats.files_seen - last_progress >= progress_every:
                             last_progress = stats.files_seen
                             progress({
                                 "phase": "filesystem",
@@ -386,6 +446,8 @@ def scan_filesystem(
             stats.stat_errors += 1
             if len(errors) < config.max_errors:
                 errors.append(f"{directory}: {type(exc).__name__}: {exc}")
+        if direct_total:
+            direct_sizes[directory] = direct_sizes.get(directory, 0) + direct_total
 
     # Bottom-up logical namespace aggregation. Hard links can cause the same NTFS
     # file instance to appear in multiple paths; we deliberately do not assign its

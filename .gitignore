@@ -86,3 +86,12 @@ shareable.json
 shareable.html
 output/
 *.log
+
+# Desktop app build outputs
+Desktop/node_modules/
+Desktop/dist/
+Desktop/build/python/
+
+# Desktop app icons are source files
+!Desktop/build/
+Desktop/build/python/

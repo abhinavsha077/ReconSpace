@@ -90,3 +90,26 @@ ReconSpace does not perform these steps automatically. Use a disposable/test mac
 57. Build the EXE with `build_windows_exe.bat` if needed, then repeat Quick/Deep/report smoke tests against the EXE.
 
 Record Windows edition/build, filesystem type, privilege level, locale, Python/EXE build, installed WSL/Docker/virtualization stack, and collector errors with every acceptance result.
+
+## 1.5 Smart Care — checks to run on a real Windows PC
+
+These could not be run on the Linux build host.
+
+1. `run_reconspace.bat`, press **Smart Scan**. Expect results in a few seconds. Note the time shown in the results header.
+2. Cleanup > Temporary files and Browser caches: sizes look plausible; run **Clean** with Chrome open, then closed. With the browser open, some files are reported as in use and left in place.
+3. Recycle Bin: put a test file in it, Smart Scan, Clean. The bin is empty afterwards.
+4. My Clutter > Duplicate files: copy a file >1 MB into Downloads twice. One copy is marked "Kept copy"; the others go to the Recycle Bin.
+5. Performance > Startup apps: switch one off; confirm Task Manager > Startup shows it Disabled; switch it on again.
+6. Performance > Flush DNS cache: Run (no admin). Optimize drives: Run (UAC prompt, visible window).
+7. Protection: Defender status matches Windows Security; Run quick scan starts a scan in Windows Security.
+8. Applications: Check for updates (needs winget); Update opens a winget window. Uninstall opens the app's own uninstaller.
+9. Full audit (Standard) on C:\: compare the elapsed time with 1.4 Deep on the same PC.
+
+## 1.5 desktop app — checks on Windows
+
+1. Run `Desktop\build-windows.bat` (or the GitHub Actions workflow) and install `ReconSpace-Setup-1.5.0.exe`. Expect a SmartScreen warning because the installer is not signed.
+2. Start ReconSpace from the Start menu: the splash appears, then the app. On Windows 11 the window background should be frosted glass showing the desktop blurred behind it; on Windows 10 it is solid dark.
+3. Title bar: drag the window by the top strip; minimise/maximise/close buttons work; double-click maximises.
+4. Smart Scan > Run > All done, then each module page. Watch for stutter in the scan orb and tile animations.
+5. Close the app and check Task Manager: no python.exe left running.
+6. Uninstall from Settings > Apps.

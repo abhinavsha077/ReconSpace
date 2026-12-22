@@ -9,7 +9,9 @@
 
 **ReconSpace** is an advanced, transparent, and principled **Windows storage observatory, system audit, persistence, and developer-tooling reconnaissance suite**. It is designed for engineers, cybersecurity specialists, developers, and power users who need deep visibility into their machines without the risks of black-box "PC cleaners" or destructive registry wipers.
 
-Current runnable build: **1.4.0 Guided Care** — graphite, icy blue and mint; original 3D artwork and coordinated motion; focused module summaries, grouped item review, an evidence inspector, selection confirmation and a downloadable plan receipt. Technical tools remain under Advanced evidence. Cancelled scans preserve earlier review work. Run `run_reconspace.bat` from this directory. Close older app/server sessions first. Latest portable builds are in `Releases`; historical builds are recoverably archived under `Archives`. Researched interaction plan: [CARE_FLOW_PLAN.md](Source/CARE_FLOW_PLAN.md). This guided workflow exports review plans, not destructive actions.
+Current runnable build: **1.5.0 Smart Care** — a fast Smart Scan (seconds, not minutes) that finds junk, clutter, startup apps, app updates and Defender status, and a Clean button that actually cleans what you select. The full drive audit is still read-only and now runs its host checks in parallel. See the 1.5.0 notes in [CHANGELOG.md](Source/CHANGELOG.md).
+
+Previous build: **1.4.0 Guided Care** — graphite, icy blue and mint; original 3D artwork and coordinated motion; focused module summaries, grouped item review, an evidence inspector, selection confirmation and a downloadable plan receipt. Technical tools remain under Advanced evidence. Cancelled scans preserve earlier review work. Run `run_reconspace.bat` from this directory. Close older app/server sessions first. Latest portable builds are in `Releases`; historical builds are recoverably archived under `Archives`. Researched interaction plan: [CARE_FLOW_PLAN.md](Source/CARE_FLOW_PLAN.md). This guided workflow exports review plans, not destructive actions.
 
 ReconSpace synthesizes the guided ergonomics of modern system care tools with strict, forensic-grade engineering: **read-only observation by default, zero telemetry, non-overlapping reclaim math, deep developer context, and cryptographic execution safety**.
 
@@ -53,7 +55,7 @@ ReconSpace synthesizes the guided ergonomics of modern system care tools with st
 
 | Feature | ReconSpace | Typical "PC Cleaners" |
 |---|---|---|
-| **Core Architecture** | **100% Read-Only Core** | Aggressive background deletion |
+| **Core Architecture** | **Read-only audit + Smart Care that cleans only what you select** | Aggressive background deletion |
 | **Telemetry & Network** | **Zero network requests**, loopback only | Continuous pingbacks & cloud analytics |
 | **Registry Modifications** | **None** (zero registry writes) | Dangerous automated key removal |
 | **Reclaim Estimates** | **Conservative, non-overlapping math** | Inflated, duplicated numbers |
@@ -65,10 +67,20 @@ ReconSpace synthesizes the guided ergonomics of modern system care tools with st
 
 ## ⚡ Quick Start
 
+### Option 0: Windows desktop app (installer)
+Build `ReconSpace-Setup-1.5.0.exe` with `Desktop\build-windows.bat` (needs Node.js 20+) or the manual **Windows desktop installer** GitHub Actions workflow, then install it. It opens ReconSpace in its own glass window with no browser. See [Desktop/README.md](Desktop/README.md).
+
 ### Option 1: Double-Click Launcher
 Double-click `run_reconspace.bat` in the project root to launch the dashboard:
 ```cmd
 run_reconspace.bat
+```
+
+### Smart Scan from the terminal
+```powershell
+python -m reconspace smart-scan                 # seconds; lists what it found
+python -m reconspace smart-scan --clean --dry-run
+python -m reconspace smart-scan --clean         # asks before cleaning the preselected items
 ```
 
 ### Option 2: Run via Python CLI
@@ -108,7 +120,7 @@ python -m reconspace ai-review .\audit.json --provider ollama --model llama3.2 -
 ### Option 3: Standalone Portable Application
 Run the single-file zero-dependency package directly:
 ```powershell
-python Releases\ReconSpace-v1.3.pyz
+python Releases\ReconSpace-v1.5.pyz
 ```
 
 ---

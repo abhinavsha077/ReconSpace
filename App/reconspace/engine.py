@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import ntpath
 import os
+import threading
+from concurrent.futures import ThreadPoolExecutor, TimeoutError
 from dataclasses import dataclass
 from typing import Callable
 
@@ -34,6 +36,8 @@ from .windows_collectors import (
     collect_scheduled_tasks,
     collect_services,
     collect_startup_items,
+    collect_orphaned_app_data,
+    fill_application_sizes,
 )
 
 ProgressCallback = Callable[[dict], None]
@@ -231,92 +235,156 @@ def run_audit(
     metadata_candidate_min = min(profile_candidate_min, max(retention_floor, requested_file_rule_min))
     file_rule_floor_applied = bool(file_rule_mins and requested_file_rule_min < retention_floor)
     emit({"phase": "starting", "root": config.root, "profile": eff["profile"]})
-    inventory = scan_filesystem(
-        ScanConfig(
+
+    # Host inventory (registry, PowerShell, CLI tools) does not depend on the
+    # filesystem walk, so it runs in background threads while the walk runs.
+    # Previously every phase ran back to back, which made even a tiny scan
+    # root wait for dozens of sequential process launches.
+    background_progress: dict = {}
+    background_lock = threading.Lock()
+
+    def background_emit(payload: dict) -> None:
+        with background_lock:
+            background_progress.clear()
+            background_progress.update(payload)
+
+    def bg_apps():
+        return collect_installed_applications(None)
+
+    def bg_startup():
+        return collect_startup_items()
+
+    def bg_services_tasks():
+        services_rows, service_res = collect_services()
+        if cancel and cancel():
+            return services_rows, service_res, [], CollectorResult(name="scheduled_tasks", ok=False, error="cancelled")
+        task_rows, task_res = collect_scheduled_tasks()
+        return services_rows, service_res, task_rows, task_res
+
+    def bg_optional(apps_future):
+        try:
+            installed = apps_future.result()[0]
+        except Exception:
+            installed = []
+        return collect_optional_system_inventory(
             root=config.root,
-            top_files=int(eff["top_files"]),
-            top_directories=int(eff["top_directories"]),
-            duplicate_min_bytes=max(1, int(eff["duplicate_min_mb"])) * 1024 * 1024,
-            duplicate_max_bytes=max(1, int(eff["duplicate_max_mb"])) * 1024 * 1024,
-            hash_stateful_files=bool(config.hash_stateful_files),
-            interesting_file_min_bytes=metadata_candidate_min,
-            excluded_paths=config.excluded_paths,
-        ),
-        progress=emit,
-        cancel=cancel,
-    )
-    check_cancel()
+            profile=eff["profile"],
+            cancel=cancel,
+            progress=background_emit,
+            installed_apps=installed,
+            directory_sizes=None,
+            skip=("orphaned_app_data",),
+        )
 
-    duplicate_errors: list[str] = []
-    duplicates = []
-    if eff["scan_duplicates"]:
-        emit({"phase": "duplicate_hashing", "groups": len(inventory.duplicate_candidates)})
-        duplicates, duplicate_errors = find_duplicate_groups(inventory.duplicate_candidates, progress=emit, cancel=cancel)
-        check_cancel()
+    def bg_processes():
+        return collect_process_records(include_owner=eff["profile"] in {"deep", "forensics"})
 
-    emit({"phase": "project_context"})
-    project_artifacts = discover_project_artifacts(
-        inventory,
-        min_size_bytes=int(eff["artifact_min_mb"]) * 1024 * 1024,
-    )
-    check_cancel()
+    pool = ThreadPoolExecutor(max_workers=6, thread_name_prefix="reconspace-audit")
+    futures: dict[str, object] = {}
+    try:
+        futures["apps"] = pool.submit(bg_apps)
+        futures["startup"] = pool.submit(bg_startup)
+        if eff["deep_windows_inventory"]:
+            futures["services_tasks"] = pool.submit(bg_services_tasks)
+            futures["optional"] = pool.submit(bg_optional, futures["apps"])
+        if eff["collect_processes"]:
+            futures["processes"] = pool.submit(bg_processes)
+        if eff["collect_prefetch"]:
+            futures["prefetch"] = pool.submit(collect_prefetch_metadata)
 
-    emit({"phase": "applications"})
-    apps, app_results = collect_installed_applications(inventory.directory_sizes)
-    check_cancel()
-    classify_applications(apps)
-
-    emit({"phase": "startup"})
-    startup, startup_results = collect_startup_items()
-    check_cancel()
-    classify_startup(startup)
-
-    services = []
-    scheduled_tasks = []
-    processes = []
-    binary_trust = []
-    path_security = []
-    process_result: CollectorResult | None = None
-    trust_results: list[CollectorResult] = []
-    acl_results: list[CollectorResult] = []
-    collectors: list[CollectorResult] = []
-    collectors.extend(app_results)
-    collectors.extend(startup_results)
-    collectors.append(CollectorResult(name="platform_info", ok=True, data=basic_platform_info()))
-
-    if eff["deep_windows_inventory"]:
-        emit({"phase": "windows_deep_inventory", "detail": "Auditing Windows background services..."})
-        services, service_result = collect_services()
-        check_cancel()
-        emit({"phase": "windows_deep_inventory", "detail": "Auditing scheduled tasks..."})
-        scheduled_tasks, task_result = collect_scheduled_tasks()
-        check_cancel()
-        collectors.extend([service_result, task_result])
-        classify_services_and_tasks(services, scheduled_tasks)
-        collectors.extend(
-            collect_optional_system_inventory(
+        inventory = scan_filesystem(
+            ScanConfig(
                 root=config.root,
-                profile=eff["profile"],
-                cancel=cancel,
-                progress=emit,
-                installed_apps=apps,
-                directory_sizes=inventory.directory_sizes,
-            )
+                top_files=int(eff["top_files"]),
+                top_directories=int(eff["top_directories"]),
+                duplicate_min_bytes=max(1, int(eff["duplicate_min_mb"])) * 1024 * 1024,
+                duplicate_max_bytes=max(1, int(eff["duplicate_max_mb"])) * 1024 * 1024,
+                hash_stateful_files=bool(config.hash_stateful_files),
+                interesting_file_min_bytes=metadata_candidate_min,
+                excluded_paths=config.excluded_paths,
+            ),
+            progress=emit,
+            cancel=cancel,
         )
         check_cancel()
 
-    if eff["collect_processes"]:
-        emit({"phase": "process_context", "detail": "Analyzing active processes and ownership..."})
-        processes, process_result = collect_process_records(include_owner=eff["profile"] in {"deep", "forensics"})
-        check_cancel()
-        collectors.append(process_result)
+        duplicate_errors: list[str] = []
+        duplicates = []
+        if eff["scan_duplicates"]:
+            emit({"phase": "duplicate_hashing", "groups": len(inventory.duplicate_candidates)})
+            duplicates, duplicate_errors = find_duplicate_groups(inventory.duplicate_candidates, progress=emit, cancel=cancel)
+            check_cancel()
 
-    prefetch_result = CollectorResult(name="prefetch_metadata", ok=False, error="Not requested by scan profile")
-    if eff["collect_prefetch"]:
-        emit({"phase": "execution_metadata", "detail": "Reading prefetch execution metadata..."})
-        prefetch_result = collect_prefetch_metadata()
+        emit({"phase": "project_context"})
+        project_artifacts = discover_project_artifacts(
+            inventory,
+            min_size_bytes=int(eff["artifact_min_mb"]) * 1024 * 1024,
+        )
         check_cancel()
-        collectors.append(prefetch_result)
+
+        def result_of(key: str, phase: str, detail: str):
+            fut = futures.get(key)
+            if fut is None:
+                return None
+            while True:
+                check_cancel()
+                if fut.done():
+                    return fut.result()
+                try:
+                    return fut.result(timeout=0.25)
+                except TimeoutError:
+                    if fut.done():
+                        return fut.result()
+                    with background_lock:
+                        snapshot = dict(background_progress)
+                    payload = {"phase": phase, "detail": detail}
+                    if key == "optional" and snapshot:
+                        payload.update({k: snapshot[k] for k in ("item", "done", "total", "detail") if k in snapshot})
+                    emit(payload)
+
+        emit({"phase": "applications"})
+        apps, app_results = result_of("apps", "applications", "Reading installed applications...")
+        fill_application_sizes(apps, inventory.directory_sizes)
+        classify_applications(apps)
+
+        emit({"phase": "startup"})
+        startup, startup_results = result_of("startup", "startup", "Reading startup items...")
+        classify_startup(startup)
+
+        services = []
+        scheduled_tasks = []
+        processes = []
+        binary_trust = []
+        path_security = []
+        process_result: CollectorResult | None = None
+        trust_results: list[CollectorResult] = []
+        acl_results: list[CollectorResult] = []
+        collectors: list[CollectorResult] = []
+        collectors.extend(app_results)
+        collectors.extend(startup_results)
+        collectors.append(CollectorResult(name="platform_info", ok=True, data=basic_platform_info()))
+
+        if eff["deep_windows_inventory"]:
+            services, service_result, scheduled_tasks, task_result = result_of(
+                "services_tasks", "windows_deep_inventory", "Auditing Windows services and scheduled tasks...")
+            collectors.extend([service_result, task_result])
+            classify_services_and_tasks(services, scheduled_tasks)
+            collectors.extend(result_of("optional", "windows_deep_inventory", "Finishing Windows system checks..."))
+            collectors.append(collect_orphaned_app_data(installed_apps=apps, directory_sizes=inventory.directory_sizes))
+            check_cancel()
+
+        if eff["collect_processes"]:
+            emit({"phase": "process_context", "detail": "Analyzing active processes and ownership..."})
+            processes, process_result = result_of("processes", "process_context", "Analyzing active processes and ownership...")
+            collectors.append(process_result)
+
+        prefetch_result = CollectorResult(name="prefetch_metadata", ok=False, error="Not requested by scan profile")
+        if eff["collect_prefetch"]:
+            emit({"phase": "execution_metadata", "detail": "Reading prefetch execution metadata..."})
+            prefetch_result = result_of("prefetch", "execution_metadata", "Reading prefetch execution metadata...")
+            collectors.append(prefetch_result)
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
 
     emit({"phase": "rule_intelligence", "detail": "Evaluating rule packs and heuristics..."})
     rule_findings, rule_pack_info = evaluate_rule_packs(inventory, packs)

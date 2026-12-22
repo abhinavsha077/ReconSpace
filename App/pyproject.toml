@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "reconspace"
-version = "1.4.0"
-description = "Read-only Windows storage and software reconnaissance"
+version = "1.5.0"
+description = "Windows storage care: fast Smart Care cleanup plus a read-only full audit"
 requires-python = ">=3.11"
 dependencies = []
 
