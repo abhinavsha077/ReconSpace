@@ -6,7 +6,7 @@ const SmartCare = (() => {
     clutter: {title: 'My Clutter', art: 'clutter', empty: 'No large, old or duplicate files found.'},
     protection: {title: 'Protection', art: 'protection', empty: 'Nothing to clear.'},
     performance: {title: 'Performance', art: 'performance'},
-    applications: {title: 'App updates', art: 'applications'},
+    applications: {title: 'Applications', art: 'applications'},
   };
   const WARNINGS = {
     browser_cookies: 'Removing cookies signs you out of websites.',
@@ -32,6 +32,14 @@ const SmartCare = (() => {
   function init(){
     render();
     if(!result && !scanning) resume();
+  }
+
+  // From a section's own landing page: scan if needed, then show that section.
+  async function start(name){
+    navigatePage('care');
+    if(!result && !scanning) await resume();
+    if(!result) await scan();
+    if(result && !scanning) open(name);
   }
 
   function accept(data){
@@ -153,9 +161,9 @@ ${warnings.map(text => `<div class="flow-clean-alert">${esc(text)}</div>`).join(
   }
 
   function welcome(){
-    return `${noteHtml()}<section class="sc-hero sc-stage"><div class="sc-hero-art"><span class="sc-halo"></span>${careArtwork('smart', 'sc-hero-img')}</div>
-      <div class="sc-hero-copy"><h2>Find what your PC can do without</h2><p>Smart Care checks temporary files, app caches and logs, finds large and duplicate files, and looks at Microsoft Defender. You choose what goes.</p></div>
-      <div class="sc-cta"><button type="button" class="sc-round" data-do="scan">Scan</button><button type="button" class="sc-link" data-page-link="home">Map the whole drive instead</button></div></section>`;
+    return noteHtml() + landingHtml('smart', 'A quick checkup for your PC', 'One scan finds what you can clear and what needs a look. You choose what goes.', [
+      ['clean', 'Clean up', 'Temporary files, caches and forgotten downloads'], ['protection', 'Stay protected', 'Microsoft Defender and app permissions'], ['performance', 'Keep it quick', 'Startup apps, small fixes and updates'],
+    ], '<button type="button" class="sc-round" data-do="scan">Scan</button><button type="button" class="sc-link" data-page-link="home">Full drive audit</button>');
   }
 
   function done(){
@@ -179,10 +187,9 @@ ${warnings.map(text => `<div class="flow-clean-alert">${esc(text)}</div>`).join(
       ['applications', facts.apps == null ? '—' : plural(facts.apps, 'app'), 'Check for updates'],
     ];
     const bin = facts.recycle_bin || {};
-    return `${noteHtml()}<section class="sc-results sc-stage"><div class="sc-results-head"><div><h2>${picked.length ? `${bytes(total)} ready to clean` : 'Nothing selected'}</h2><p>Scanned in ${result.duration_seconds} seconds. Open a tile to see and change what is selected.</p></div>
-      <button type="button" class="sc-round run" data-do="run" ${picked.length ? '' : 'disabled'}>Clean</button></div>
+    return `${noteHtml()}<section class="sc-results sc-stage"><div class="sc-results-head"><div><h2>${picked.length ? `${bytes(total)} ready to clean` : 'Nothing selected'}</h2><p>Open a tile to see and change what is selected.</p></div></div>
       <div class="sc-tiles">${tiles.map(([name, value, sub], i) => `<button type="button" class="sc-tile" style="--i:${i}" data-open="${name}"><span class="sc-tile-art">${careArtwork(VIEWS[name].art)}</span><span class="sc-tile-title">${VIEWS[name].title}</span><span class="sc-tile-value">${esc(value)}</span><small>${esc(sub)}</small></button>`).join('')}</div>
-      <div class="sc-actions sc-after"><button type="button" class="secondary" data-do="scan">Scan again</button><button type="button" class="secondary" data-do="history">History</button>${bin.item_count ? `<button type="button" class="secondary" data-do="empty">Empty Recycle Bin (${bytes(bin.size_bytes)})</button>` : ''}</div></section>`;
+      <div class="sc-foot"><span><button type="button" class="sc-link" data-do="scan">Scan again</button></span><button type="button" class="sc-round run" data-do="run" ${picked.length ? '' : 'disabled'}>Clean</button><span><button type="button" class="sc-link" data-do="history">History</button>${bin.item_count ? `<button type="button" class="sc-link" data-do="empty">Empty Recycle Bin (${bytes(bin.size_bytes)})</button>` : ''}</span></div></section>`;
   }
 
   function manager(name){
@@ -222,6 +229,7 @@ ${warnings.map(text => `<div class="flow-clean-alert">${esc(text)}</div>`).join(
   function render(){
     if(!live()) return;
     const host = root();
+    document.body.dataset.care = !scanning && !cleaning && result ? view : 'home';
     // While scanning, only the numbers change, so the animation is not restarted.
     const percent = progress?.total ? Math.round(100 * progress.done / progress.total) : 0;
     if(scanning && host.querySelector('.sc-orb-pct')){
@@ -237,7 +245,7 @@ ${warnings.map(text => `<div class="flow-clean-alert">${esc(text)}</div>`).join(
     else if(cleaning) host.innerHTML = working('Moving files to the Recycle Bin', 'Large caches can take a few minutes. Files in use are left alone.', null);
     else if(!result) host.innerHTML = welcome();
     else if(view === 'home') host.innerHTML = finished ? done() : home();
-    else host.innerHTML = `<div class="sc-module-head"><button type="button" class="secondary" data-open="home">← Results</button><h2>${VIEWS[view].title}</h2></div>${noteHtml()}${view === 'protection' ? protection() : view === 'performance' ? performanceView() : view === 'applications' ? applicationsView() : manager(view)}`;
+    else host.innerHTML = `<div class="sc-module-head"><button type="button" class="secondary" data-open="home">← Results</button><span class="sc-module-art">${careArtwork(VIEWS[view].art)}</span><h2>${VIEWS[view].title}</h2></div>${noteHtml()}${view === 'protection' ? protection() : view === 'performance' ? performanceView() : view === 'applications' ? applicationsView() : manager(view)}`;
     const list = host.querySelector('.sc-list');
     if(list) list.scrollTop = scrolled;
     if(focused) host.querySelector(focused)?.focus({preventScroll: true});
@@ -274,5 +282,5 @@ ${warnings.map(text => `<div class="flow-clean-alert">${esc(text)}</div>`).join(
     const box = document.querySelector('#careFilter');
     box?.focus(); box?.setSelectionRange(filter.length, filter.length);
   });
-  return {html, init, scan, open};
+  return {html, init, scan, open, start};
 })();

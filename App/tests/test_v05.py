@@ -11,7 +11,7 @@ class ObservatoryUiTests(unittest.TestCase):
     def test_observatory_visual_system_and_result_rail_are_present(self):
         self.assertIn("ReconSpace Care 1.2", self.html)
         self.assertIn('id="careResults"', self.html)
-        self.assertIn('src="/assets/care-desktop.png"', self.html)
+        self.assertIn('src="/assets/care-smart.webp"', self.html)
         self.assertIn("function renderCareResults()", self.html)
 
     def test_ui_has_mobile_and_reduced_motion_modes(self):

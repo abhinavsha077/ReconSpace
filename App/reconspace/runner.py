@@ -101,7 +101,7 @@ def _in_tree(path: str, tree: str) -> bool:
 
 
 @lru_cache(maxsize=1)
-def _redirected_shell_folders() -> tuple[str, ...]:
+def redirected_shell_folders() -> tuple[str, ...]:
     """Personal folders moved elsewhere, e.g. Documents on D: or inside OneDrive."""
     if not IS_WINDOWS:
         return ()
@@ -181,7 +181,7 @@ def _protected_locations() -> tuple[list[str], list[str]]:
     trees += [os.path.join(users, name) for name in ("Default", "Public", "All Users")]
     # ReconSpace itself and the Python running it.
     trees += [os.path.dirname(os.path.abspath(__file__)), os.path.dirname(os.path.abspath(sys.executable))]
-    trees += _redirected_shell_folders()
+    trees += redirected_shell_folders()
     trees += [env(name, "") for name in (
         "ProgramFiles", "ProgramFiles(x86)", "ProgramW6432", "OneDrive", "OneDriveConsumer", "OneDriveCommercial",
     )]
@@ -361,6 +361,45 @@ def safe_recycle_path(path: str) -> tuple[bool, str]:
         return False, f"Recycle operation failed: {type(exc).__name__}: {exc}"
 
 
+def _recycle_batch(batch: list[tuple[str, int]]) -> tuple[list[tuple[str, int]], str]:
+    """Recycle validated (path, size) pairs. Returns (what really left, first error)."""
+    if not batch or not IS_WINDOWS:
+        return list(batch), ""
+    first_error = ""
+    _shell_recycle([item for item, _ in batch])
+    # One locked file stops the whole shell batch, so retry what is left one by one.
+    for item, _ in batch:
+        if os.path.lexists(item):
+            ok, message = _shell_recycle([item])
+            if not ok and not first_error:
+                first_error = f"{os.path.basename(item)}: {message}"
+    return [(item, size) for item, size in batch if not os.path.lexists(item)], first_error
+
+
+def recycle_files(files: Iterable[tuple[str, int]], dry_run: bool = False) -> dict[str, Any]:
+    """Recycle individually chosen files. The caller decides which files; this refuses unsafe ones."""
+    allowed: list[tuple[str, int]] = []
+    failures: dict[str, str] = {}
+    for path, size in files:
+        if _is_link(path) or not os.path.isfile(path):
+            failures[path] = "no longer a regular file"
+        elif os.path.splitext(path)[1].lower() in STATEFUL_EXTENSIONS:
+            failures[path] = "virtual disk, mailbox or vault file; left alone"
+        else:
+            blocked = recycle_blocker(path, size)
+            if blocked:
+                failures[path] = blocked
+            else:
+                allowed.append((path, size))
+    done: list[tuple[str, int]] = []
+    for start in range(0, len(allowed), 100):
+        batch = allowed[start:start + 100]
+        gone, error = (batch, "") if dry_run else _recycle_batch(batch)
+        done += gone
+        left = {item for item, _ in batch} - {item for item, _ in gone}
+        failures.update({item: error or "a program is still using it" for item in left})
+    return {"moved": [item for item, _ in done], "bytes": sum(size for _, size in done), "failures": failures}
+
 def _recently_used(entry: os.DirEntry, cutoff: float) -> bool:
     try:
         st = entry.stat(follow_symlinks=False)
@@ -385,16 +424,8 @@ def recycle_folder_contents(path: str, min_age_seconds: float | None = None, dry
 
     def flush() -> None:
         nonlocal moved, moved_bytes, skipped, first_error
-        done = list(batch)
-        if batch and not dry_run and IS_WINDOWS:
-            _shell_recycle([item for item, _ in batch])
-            # One locked file stops the whole shell batch, so retry what is left one by one.
-            for item, _ in batch:
-                if os.path.lexists(item):
-                    ok, message = _shell_recycle([item])
-                    if not ok and not first_error:
-                        first_error = f"{os.path.basename(item)}: {message}"
-            done = [(item, size) for item, size in batch if not os.path.lexists(item)]
+        done, error = (list(batch), "") if dry_run else _recycle_batch(batch)
+        first_error = first_error or error
         moved += len(done)
         moved_bytes += sum(size for _, size in done)
         skipped += len(batch) - len(done)
@@ -435,6 +466,14 @@ def query_recycle_bin(drive_root: str | None = None) -> dict[str, Any]:
     return {"ok": code == 0, "size_bytes": max(0, int(info.i64Size)), "item_count": max(0, int(info.i64NumItems))}
 
 
+def recycle_bin_facts() -> dict[str, Any]:
+    """Recycle Bin use, and how much the Windows drive's bin holds before it drops old items."""
+    facts = query_recycle_bin()
+    if IS_WINDOWS:
+        facts["capacity_bytes"] = _recycle_bin_limits(os.environ.get("SystemDrive", "C:") + "\\")[1]
+    return facts
+
+
 def empty_recycle_bin(confirm: bool = False) -> tuple[bool, int, str]:
     """Permanently empty the Recycle Bin on every drive. Returns (ok, bytes_freed, message)."""
     if confirm is not True:
@@ -468,6 +507,15 @@ APP_PROCESS_LOCK_MAP = {
     "appdata\\local\\spotify": ["spotify.exe"],
     "telegram desktop": ["telegram.exe"],
     "appdata\\roaming\\slack": ["slack.exe"],
+    "appdata\\local\\vivaldi": ["vivaldi.exe"],
+    "opera software": ["opera.exe"],
+    "appdata\\roaming\\cursor": ["cursor.exe"],
+    "appdata\\roaming\\notion": ["notion.exe"],
+    "appdata\\roaming\\figma": ["figma.exe"],
+    "appdata\\roaming\\obsidian": ["obsidian.exe"],
+    "appdata\\roaming\\zoom": ["zoom.exe"],
+    "appdata\\roaming\\microsoft\\teams": ["teams.exe"],
+    "msteams_8wekyb3d8bbwe": ["ms-teams.exe"],
 }
 
 

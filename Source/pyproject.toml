@@ -16,7 +16,7 @@ reconspace = "reconspace.cli:main"
 include = ["reconspace*"]
 
 [tool.setuptools.package-data]
-reconspace = ["assets/*.css", "assets/*.png", "assets/*.md", "assets/*.js", "benchmark/data/*.json"]
+reconspace = ["assets/*.css", "assets/*.webp", "assets/*.md", "assets/*.js", "benchmark/data/*.json"]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]

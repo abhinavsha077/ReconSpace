@@ -1,0 +1,33 @@
+/* Desktop shell (ReconSpace for Windows). Only active inside the native
+   window: the preload script adds .desktop-shell to <html>. With
+   .glass-native, Windows draws real acrylic behind the page, so the page
+   background is a light translucent tint instead of an opaque colour. */
+html.desktop-shell,html.desktop-shell body{height:100%;overflow:hidden}
+html.desktop-shell body{user-select:none;-webkit-user-select:none;cursor:default}
+html.desktop-shell :is(input,textarea,select,.pathcell,.sc-item-main small,.sc-row small,code,pre,.recipe-code){user-select:text;-webkit-user-select:text}
+html.desktop-shell.glass-native{background:transparent}
+html.desktop-shell.glass-native body{background:radial-gradient(90% 85% at 72% 8%,color-mix(in srgb,var(--g3) 72%,transparent) 0%,transparent 60%),linear-gradient(150deg,color-mix(in srgb,var(--g2) 78%,transparent),color-mix(in srgb,var(--g1) 86%,transparent) 58%)!important}
+html.desktop-shell.glass-native body::before{background:radial-gradient(ellipse at 78% 18%,rgba(182,230,220,.10),transparent 55%),radial-gradient(ellipse at 20% 90%,rgba(143,211,224,.08),transparent 60%)}
+/* Title bar: a drag strip across the top; Windows draws the min/max/close buttons on the right. */
+.desktop-titlebar{display:none}
+html.desktop-shell .desktop-titlebar{display:flex;align-items:center;gap:8px;position:fixed;z-index:9000;top:0;left:0;right:0;height:44px;padding:0 150px 0 16px;-webkit-app-region:drag;font-size:12px;color:rgba(230,243,245,.72);pointer-events:none}
+html.desktop-shell .desktop-titlebar b{font-weight:600;color:rgba(240,250,251,.9)}
+html.desktop-shell .desktop-titlebar i{width:14px;height:14px;border-radius:5px;background:linear-gradient(135deg,#b6e6dc,#7cc4d6);box-shadow:0 0 12px rgba(143,211,224,.5)}
+html.desktop-shell .hero{height:100vh;padding-top:44px;background:rgba(0,0,0,.2)!important;backdrop-filter:blur(30px) saturate(150%);-webkit-backdrop-filter:blur(30px) saturate(150%);border-right:1px solid rgba(220,245,248,.08)}
+html.desktop-shell .workspace{height:100vh;overflow-y:auto;overflow-x:hidden;padding-top:52px;scrollbar-gutter:stable}
+html.desktop-shell .workspace-head{-webkit-app-region:drag}
+html.desktop-shell .workspace-head :is(button,select,label,input,a){-webkit-app-region:no-drag}
+html.desktop-shell .brand .version-badge{display:none}
+/* Glass surfaces: translucent, blurred, with a soft top highlight. */
+html.desktop-shell :is(.panel:not(#scanComposer),.sc-card,.sc-manager,.result-card,.hub-card,.monitor-card){background:linear-gradient(160deg,rgba(220,244,248,.10),rgba(220,244,248,.035))!important;backdrop-filter:blur(26px) saturate(160%);-webkit-backdrop-filter:blur(26px) saturate(160%);border:1px solid rgba(225,247,250,.11);box-shadow:inset 0 1px 0 rgba(255,255,255,.08),0 18px 40px -24px rgba(0,0,0,.55)}
+html.desktop-shell .sc-cats{background:rgba(0,0,0,.12)}
+html.desktop-shell .rail-item{border-radius:10px}
+/* Native-feeling scrollbars. */
+html.desktop-shell ::-webkit-scrollbar{width:10px;height:10px}
+html.desktop-shell ::-webkit-scrollbar-track{background:transparent}
+html.desktop-shell ::-webkit-scrollbar-thumb{background:rgba(220,244,248,.16);border-radius:10px;border:3px solid transparent;background-clip:padding-box}
+html.desktop-shell ::-webkit-scrollbar-thumb:hover{background:rgba(220,244,248,.28);background-clip:padding-box;border:3px solid transparent}
+html.desktop-shell button:focus{outline:none}html.desktop-shell button:focus-visible{outline:2px solid var(--border-focus);outline-offset:2px}
+html.desktop-shell img{-webkit-user-drag:none}
+/* The side bar already shows the name, so the title bar is only a drag strip. */
+html.desktop-shell .desktop-titlebar :is(i,b){display:none}

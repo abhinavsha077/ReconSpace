@@ -35,7 +35,7 @@ from .windows_collectors import start_detached
 from .engine import AuditConfig, PROFILE_DEFAULTS, run_audit
 from .runner import empty_recycle_bin, execute_action_pipeline, protect_last_copies, query_recycle_bin
 from .scanner import ScanCancelled
-from . import apps, history, quickclean, startup
+from . import apps, careactions, carehost, history, quickclean, smartcare, startup
 from .actions import (
     build_action_plan,
     execute_action_plan,
@@ -130,17 +130,65 @@ def _restart_as_admin() -> tuple[bool, str]:
     import ctypes
 
     script = os.path.abspath(sys.argv[0]) if sys.argv and sys.argv[0] else ""
-    if getattr(sys, "frozen", False):
+    program, where = sys.executable, "tab"
+    desktop = os.environ.get("RECONSPACE_DESKTOP_EXE", "")
+    if os.path.isfile(desktop):
+        program, arguments, where = desktop, "--elevated", "window"
+    elif getattr(sys, "frozen", False):
         arguments = "serve"
     elif script.lower().endswith(".pyz"):
         arguments = f'"{script}" serve'
     else:
         arguments = "-m reconspace serve"
     folder = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    code = ctypes.windll.shell32.ShellExecuteW(None, "runas", sys.executable, arguments, folder if os.path.isdir(folder) else None, 1)
+    code = ctypes.windll.shell32.ShellExecuteW(None, "runas", program, arguments, folder if os.path.isdir(folder) else None, 1)
     if code <= 32:
         return False, "Windows did not start ReconSpace as administrator. The prompt may have been declined."
-    return True, "ReconSpace is opening as administrator in a new tab. You can close this one."
+    return True, f"ReconSpace is opening as administrator in a new {where}. You can close this one."
+
+
+class CareState:
+    """The latest Smart Care scan."""
+
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self.running = False
+        self.progress: dict = {"phase": "idle"}
+        self.result: smartcare.SmartScanResult | None = None
+        self.error = ""
+        self.cancel_event = threading.Event()
+
+    def snapshot(self) -> dict:
+        with self.lock:
+            return {"running": self.running, "progress": self.progress, "has_result": self.result is not None, "error": self.error}
+
+    def _report(self, progress: dict) -> None:
+        with self.lock:
+            self.progress = progress
+
+    def start(self) -> bool:
+        with self.lock:
+            if self.running:
+                return False
+            self.running, self.error, self.progress = True, "", {"phase": "smart_scan"}
+            self.cancel_event.clear()
+        threading.Thread(target=self._scan, daemon=True, name="ReconSpaceSmartCare").start()
+        return True
+
+    def _scan(self) -> None:
+        result, error, phase = None, "", "done"
+        try:
+            result = smartcare.run_smart_scan(self._report, self.cancel_event.is_set)
+        except smartcare.SmartScanCancelled:
+            phase = "cancelled"
+        except Exception as exc:  # shown on the page
+            error, phase = f"The scan stopped: {type(exc).__name__}: {exc}", "failed"
+        with self.lock:
+            self.result = result or self.result
+            self.running, self.error, self.progress = False, error, {"phase": phase}
+
+
+CARE = CareState()
 
 
 class BenchmarkState:
@@ -233,7 +281,7 @@ def _html() -> str:
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='18' fill='%23111e35'/%3E%3Ccircle cx='32' cy='32' r='18' fill='none' stroke='%2368dce5' stroke-width='4'/%3E%3Ccircle cx='32' cy='32' r='5' fill='%23dfffff'/%3E%3C/svg%3E" />
 <style>__CARE_CSS__</style>
 </head>
-<body data-page="home">
+<body data-page="care">
 <!-- Global SVG Gradient Definitions & Symbols -->
 <svg style="position:absolute;width:0;height:0;overflow:hidden;pointer-events:none;" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
   <defs>
@@ -353,18 +401,17 @@ def _html() -> str:
   </div>
   <nav class="rail-nav" aria-label="Main navigation">
     <span id="railSelection" class="rail-selection" aria-hidden="true"></span>
-    <span class="rail-label">Care</span>
-    <button type="button" class="rail-item active" data-page="home"><span class="rail-icon"><svg viewBox="0 0 24 24" width="20" height="20"><use href="#cmm-ico-smart"/></svg></span><span>Smart Audit</span></button>
-    <button type="button" class="rail-item" data-page="quick"><span class="rail-icon"><svg viewBox="0 0 24 24" width="20" height="20"><use href="#cmm-ico-clean"/></svg></span><span>Quick Clean</span></button>
+    <button type="button" class="rail-item active" data-page="care"><span class="rail-icon"><svg viewBox="0 0 24 24" width="20" height="20"><use href="#cmm-ico-smart"/></svg></span><span>Smart Care</span></button>
     <button type="button" class="rail-item" data-page="cleanup"><span class="rail-icon"><svg viewBox="0 0 24 24" width="20" height="20"><use href="#cmm-ico-clean"/></svg></span><span>Cleanup</span></button>
     <button type="button" class="rail-item" data-page="protection"><span class="rail-icon"><svg viewBox="0 0 24 24" width="20" height="20"><use href="#cmm-ico-protection"/></svg></span><span>Protection</span></button>
-    <button type="button" class="rail-item" data-page="benchmark"><span class="rail-icon"><svg viewBox="0 0 24 24" width="20" height="20"><use href="#cmm-ico-protection"/></svg></span><span>Benchmark</span></button>
-    <button type="button" class="rail-item" data-page="optimizer"><span class="rail-icon"><svg viewBox="0 0 24 24" width="20" height="20"><use href="#cmm-ico-opt"/></svg></span><span>Optimizer</span></button>
     <button type="button" class="rail-item" data-page="performance"><span class="rail-icon"><svg viewBox="0 0 24 24" width="20" height="20"><use href="#cmm-ico-performance"/></svg></span><span>Performance</span></button>
-    <span class="rail-label">Manage</span>
-    <button type="button" class="rail-item" data-page="manage"><span class="rail-icon"><svg viewBox="0 0 24 24" width="20" height="20"><use href="#cmm-ico-applications"/></svg></span><span>Apps &amp; Startup</span></button>
     <button type="button" class="rail-item" data-page="applications"><span class="rail-icon"><svg viewBox="0 0 24 24" width="20" height="20"><use href="#cmm-ico-applications"/></svg></span><span>Applications</span></button>
     <button type="button" class="rail-item" data-page="clutter"><span class="rail-icon"><svg viewBox="0 0 24 24" width="20" height="20"><use href="#cmm-ico-clutter"/></svg></span><span>My Clutter</span></button>
+    <span class="rail-label">Tools</span>
+    <button type="button" class="rail-item" data-page="manage"><span class="rail-icon"><svg viewBox="0 0 24 24" width="20" height="20"><use href="#cmm-ico-applications"/></svg></span><span>Apps &amp; Startup</span></button>
+    <button type="button" class="rail-item" data-page="optimizer"><span class="rail-icon"><svg viewBox="0 0 24 24" width="20" height="20"><use href="#cmm-ico-opt"/></svg></span><span>Optimizer</span></button>
+    <button type="button" class="rail-item" data-page="benchmark"><span class="rail-icon"><svg viewBox="0 0 24 24" width="20" height="20"><use href="#cmm-ico-protection"/></svg></span><span>Benchmark</span></button>
+    <button type="button" class="rail-item" data-page="home"><span class="rail-icon"><svg viewBox="0 0 24 24" width="20" height="20"><use href="#cmm-ico-reports"/></svg></span><span>Smart Audit</span></button>
     <button type="button" class="rail-item" data-page="reports"><span class="rail-icon"><svg viewBox="0 0 24 24" width="20" height="20"><use href="#cmm-ico-reports"/></svg></span><span>Reports</span></button>
     <button type="button" class="rail-item" data-page="ai"><span class="rail-icon"><svg viewBox="0 0 24 24" width="20" height="20"><use href="#cmm-ico-ai"/></svg></span><span>AI Advisor</span></button>
   </nav>
@@ -397,12 +444,12 @@ def _html() -> str:
     </div>
     <div class="care-visual" data-parallax aria-hidden="true">
       <span class="scene-halo"></span><span class="scene-ring ring-one"></span><span class="scene-ring ring-two"></span>
-      <div class="parallax-object"><img class="desktop-art" src="/assets/care-desktop.png" alt="" fetchpriority="high" width="400" height="350"></div>
+      <div class="parallax-object"><img class="desktop-art" src="/assets/care-smart.webp" alt="" fetchpriority="high" width="400" height="350"></div>
     </div>
   </div>
   <div id="welcomeActions" class="welcome-actions">
     <button type="button" class="scope-choice" onclick="navigatePage('settings')"><span id="scopeSummary">C:\ · Deep audit</span><span>Change scope ›</span></button>
-    <p class="welcome-note">An audit only reads. Short on space? <button type="button" class="link-button" onclick="navigatePage('quick')">Use Quick Clean</button></p>
+    <p class="welcome-note">An audit only reads. Short on space? <button type="button" class="link-button" onclick="navigatePage('care')">Use Smart Care</button></p>
   </div>
   <div class="care-strip" aria-label="Smart Audit coverage">
     <div class="care-tile cleanup" tabindex="0" role="button" onclick="navigatePage('cleanup')">
@@ -686,6 +733,7 @@ function cmmIcon(name, size=20, extraClass=''){
 
 const PAGES={
  home:{title:'Smart Audit',icon:cmmIcon('smart',24),description:'A clear picture of your PC, in one scan.',views:['overview','ai_review','plan','health']},
+ care:{title:'Smart Care',icon:cmmIcon('smart',24),description:'',views:[]},
  quick:{title:'Quick Clean',icon:cmmIcon('clean',24),description:'Clear temporary files and app caches in seconds. No scan needed.',views:[]},
  manage:{title:'Apps & Startup',icon:cmmIcon('applications',24),description:'Choose what starts with Windows and uninstall what you no longer need.',views:[]},
  cleanup:{title:'Cleanup',icon:cmmIcon('clean',24),description:'Find storage candidates and understand what can be reviewed for cleanup.',views:['cleanup_hub','findings','dirs','files','tooling']},
@@ -1028,9 +1076,22 @@ function navigatePage(name,updateHistory=true){
     pageTransition.finished.then(()=>{if(sequence===navigationSequence&&currentPage===name)CareMotion.reveal();},()=>{});
   }else {update();CareMotion.reveal();}
 }
+// What each section offers before anything is scanned: headline, text, then icon, title and detail.
+const LANDINGS={
+ cleanup:['Clear out what your PC no longer needs','Temporary files, caches and logs build up quietly. See what is there and choose what goes.',[['clean','System junk','Temporary files, crash reports and old logs'],['applications','Browser and app caches','Sign-ins, bookmarks and history stay'],['reports','Always recoverable','Everything goes to the Recycle Bin first']]],
+ protection:['Check who can see, hear and find you','A quick look at Microsoft Defender, app permissions and the traces your browsers keep.',[['protection','Microsoft Defender','Status, quick scan and definitions'],['settings','App permissions','Camera, microphone and location'],['clean','Browsing traces','History, cookies and recent files']]],
+ performance:['Give your PC some breathing room','Decide what starts with Windows and run small fixes when something feels slow.',[['performance','Startup apps','Choose what opens when you sign in'],['opt','Quick fixes','Memory, DNS, Explorer and search'],['protection','Nothing hidden','Every fix says what it does first']]],
+ applications:['Keep your apps current','Find apps with newer versions, and remove the ones you have stopped using.',[['applications','App updates','Checked with Windows Package Manager'],['clean','Uninstall','Including the folders apps leave behind'],['performance','Startup','Switch apps off without removing them']]],
+ clutter:['Find the files you forgot about','Large files, old downloads and exact copies, with one copy always kept.',[['clutter','Large and old files','Over 100 MB, or untouched for a year'],['applications','Old downloads','Installers and archives you have used'],['reports','Duplicates','Matched by content, not by name']]],
+};
+function landingHtml(art,title,text,points,foot){
+  const icon=id=>`<svg viewBox="0 0 24 24" aria-hidden="true"><use href="#cmm-ico-${id}"/></svg>`;
+  return `<section class="landing"><div class="landing-main"><div class="landing-art" data-parallax aria-hidden="true"><div class="parallax-object">${careArtwork(art)}</div></div><div class="landing-copy"><h2>${title}</h2><p>${text}</p><ul class="landing-points">${points.map(([i,b,s])=>`<li>${icon(i)}<span><b>${b}</b><small>${s}</small></span></li>`).join('')}</ul></div></div><div class="landing-foot">${foot}</div></section>`;
+}
 function moduleWelcome(name){
+  if(LANDINGS[name])return landingHtml(name,...LANDINGS[name],`<button type="button" class="sc-round" onclick="SmartCare.start('${name}')">Scan</button><button type="button" class="sc-link" onclick="CareFlow.setup('${name}')">Full drive audit</button>`);
   const p=PAGES[name];
-  return `<section class="module-welcome"><div class="module-art" data-parallax><div class="parallax-object">${careArtwork(name)}</div></div><div class="module-welcome-copy"><span class="smart-eyebrow">Your PC, understood</span><h2>${esc(p.title)}</h2><p>${esc(p.description)}</p><p class="small">Start a read-only audit to discover real evidence. Nothing is removed or changed.</p>${['cleanup','protection','performance','applications','clutter'].includes(name)?`<button onclick="CareFlow.setup(\'${name}\')">Scan & review →</button>`:'<button onclick="navigatePage(\'home\')">Go to Smart Audit</button>'}${name==='reports'?'<label class="import-button">Import report JSON<input aria-label="Import report JSON" type="file" accept=".json,application/json" onchange="handleReportImport(event)"></label>':''}</div></section>`;
+  return `<section class="module-welcome"><div class="module-art" data-parallax><div class="parallax-object">${careArtwork(name)}</div></div><div class="module-welcome-copy"><h2>${esc(p.title)}</h2><p>${esc(p.description)}</p><p class="small">Reports come from a full audit, which only reads.</p><button onclick="navigatePage('home')">Go to Smart Audit</button>${name==='reports'?'<label class="import-button">Import report JSON<input aria-label="Import report JSON" type="file" accept=".json,application/json" onchange="handleReportImport(event)"></label>':''}</div></section>`;
 }
 function renderCareResults(){
   if(!REPORT)return;
@@ -1053,13 +1114,14 @@ function applyPage(name,updateHistory=true){
   $('#scopeSummary').textContent=$('#root').value+' · '+$('#profile').value+' audit';
   const intro=$('#moduleIntro');
   intro.classList.toggle('hidden',name==='home'||name==='settings');
-  intro.innerHTML=`<section class="module-banner"><span class="module-symbol">${careArtwork({benchmark:'protection',optimizer:'performance',quick:'cleanup',manage:'applications'}[name]||name)}</span><div><h2>${page.title}</h2><p>${page.description}</p></div>${['quick','manage','optimizer','benchmark'].includes(name)?'':`<button type="button" class="secondary" onclick="navigatePage('settings')">Configure scan</button>`}</section>${name==='quick'?QuickClean.html():name==='manage'?AppsStartup.html():name==='benchmark'?getBenchmarkDashboardHtml():(name==='optimizer'?getOptimizerDashboardHtml():(!REPORT?(name==='ai'?getPreScanHub(name):moduleWelcome(name)):''))}`;
-  $('#summary').classList.toggle('hidden',!REPORT||name==='settings'||name==='home'||name==='benchmark'||name==='optimizer'||name==='quick'||name==='manage');
+  intro.innerHTML=name==='care'?SmartCare.html():`<section class="module-banner"><span class="module-symbol">${careArtwork({benchmark:'protection',optimizer:'performance',quick:'cleanup',manage:'applications'}[name]||name)}</span><div><h2>${page.title}</h2><p>${page.description}</p></div>${['quick','manage','optimizer','benchmark'].includes(name)?'':`<button type="button" class="secondary" onclick="navigatePage('settings')">Configure scan</button>`}</section>${name==='quick'?QuickClean.html():name==='manage'?AppsStartup.html():name==='benchmark'?getBenchmarkDashboardHtml():(name==='optimizer'?getOptimizerDashboardHtml():(!REPORT?(name==='ai'?getPreScanHub(name):moduleWelcome(name)):''))}`;
+  $('#summary').classList.toggle('hidden',!REPORT||name==='settings'||name==='home'||name==='benchmark'||name==='optimizer'||name==='quick'||name==='manage'||name==='care');
   $$('.tab').forEach(el=>el.classList.toggle('hidden',!page.views.includes(el.dataset.view)));
   const guided=CareFlow.enterPage(name);
   if(REPORT&&page.views.length&&name!=='home'&&!guided)switchTab(page.views[0],false);
   if(name==='settings')$('.advanced').open=true;
   else if(name==='home')$('.advanced').open=false;
+  if(name==='care') SmartCare.init();
   if(name==='quick') QuickClean.init();
   if(name==='manage') AppsStartup.init();
   if(name==='benchmark') setTimeout(() => { if (window.BenchmarkUI) window.BenchmarkUI.init(); }, 30);
@@ -3571,8 +3633,9 @@ $$('.care-tile').forEach((tile,index)=>{
   tile.onclick=()=>navigatePage(page);
   tile.onkeydown=event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();navigatePage(page);}};
 });
-addEventListener('popstate',()=>navigatePage(location.hash.slice(1),false));
-navigatePage(location.hash.slice(1)||'home',false);
+addEventListener('popstate',()=>navigatePage(location.hash.slice(1)||'care',false));
+// The first page appears directly; only later moves between pages are animated.
+applyPage(location.hash.slice(1)||'care',false);CareMotion.marker();
 
 function planMarkdown(){
   let items=(REPORT.findings||[]).filter(f=>['probably_safe_cleanup','manual_review'].includes(f.disposition)&&(f.estimated_reclaimable_bytes||0)>0).sort((a,b)=>(b.priority_score||0)-(a.priority_score||0));
@@ -3811,7 +3874,7 @@ poll();
 loadDetectedCLIs();
 </script>
 </body>
-</html>'''.replace("__PROFILES__", profiles).replace("__VERSION__", __version__).replace("__CARE_CSS__", "\n".join(files("reconspace").joinpath("assets", name).read_text(encoding="utf-8") for name in ("care.css", "experience.css", "care-flow.css", "benchmark.css", "optimizer.css", "quick-clean.css"))).replace("__CARE_MOTION__", files("reconspace").joinpath("assets/care-motion.js").read_text(encoding="utf-8")).replace("__SPACE_LENS__", files("reconspace").joinpath("assets/space-lens.js").read_text(encoding="utf-8")).replace("__CARE_FLOW__", files("reconspace").joinpath("assets/care-flow.js").read_text(encoding="utf-8")).replace("__BENCHMARK_JS__", files("reconspace").joinpath("assets/benchmark.js").read_text(encoding="utf-8")).replace("__OPTIMIZER_JS__", files("reconspace").joinpath("assets/optimizer.js").read_text(encoding="utf-8")).replace("__QUICK_CLEAN_JS__", "\n".join(files("reconspace").joinpath("assets", name).read_text(encoding="utf-8") for name in ("quick-clean.js", "apps-startup.js")))
+</html>'''.replace("__PROFILES__", profiles).replace("__VERSION__", __version__).replace("__CARE_CSS__", "\n".join(files("reconspace").joinpath("assets", name).read_text(encoding="utf-8") for name in ("care.css", "experience.css", "care-flow.css", "benchmark.css", "optimizer.css", "quick-clean.css", "smart-care.css", "theme.css", "desktop-shell.css"))).replace("__CARE_MOTION__", files("reconspace").joinpath("assets/care-motion.js").read_text(encoding="utf-8")).replace("__SPACE_LENS__", files("reconspace").joinpath("assets/space-lens.js").read_text(encoding="utf-8")).replace("__CARE_FLOW__", files("reconspace").joinpath("assets/care-flow.js").read_text(encoding="utf-8")).replace("__BENCHMARK_JS__", files("reconspace").joinpath("assets/benchmark.js").read_text(encoding="utf-8")).replace("__OPTIMIZER_JS__", files("reconspace").joinpath("assets/optimizer.js").read_text(encoding="utf-8")).replace("__QUICK_CLEAN_JS__", "\n".join(files("reconspace").joinpath("assets", name).read_text(encoding="utf-8") for name in ("quick-clean.js", "apps-startup.js", "smart-care.js")))
 
 
 @lru_cache(maxsize=1)
@@ -3895,10 +3958,10 @@ class Handler(BaseHTTPRequestHandler):
         if not self._host_ok():
             self._send_json({"error": "unexpected host name"}, 403)
             return
-        if parsed.path in {f"/assets/care-{name}.png" for name in ("desktop", "storage", "protection", "performance", "applications", "clutter")}:
+        if parsed.path in {f"/assets/care-{name}.webp" for name in ("smart", "cleanup", "protection", "performance", "applications", "clutter")}:
             payload = files("reconspace").joinpath("assets", parsed.path.rsplit("/", 1)[-1]).read_bytes()
             self.send_response(200)
-            self._headers("image/png", len(payload))
+            self._headers("image/webp", len(payload))
             self.end_headers()
             self.wfile.write(payload)
             return
@@ -3940,6 +4003,14 @@ class Handler(BaseHTTPRequestHandler):
             return
         if parsed.path == "/api/maintenance/status":
             self._send_json({"ok": True, "status": get_all_maintenance_status()})
+            return
+        if parsed.path == "/api/care/status":
+            self._send_json(CARE.snapshot())
+            return
+        if parsed.path == "/api/care/result":
+            with CARE.lock:
+                scan = CARE.result
+            self._send_json(scan.to_dict() if scan else {"error": "no scan yet"}, 200 if scan else 404)
             return
         if parsed.path == "/api/quick-clean":
             self._send_json(quickclean.scan_progress(parse_qs(parsed.query).get("job", [""])[0]))
@@ -4232,6 +4303,43 @@ class Handler(BaseHTTPRequestHandler):
                     history.record("clean", f"Leftovers of {result['name']}", moved_bytes=result["moved_bytes"])
                 return result
             self._change(remove_leftovers)
+            return
+
+        if parsed.path == "/api/care/clean":
+            def care_clean() -> dict:
+                body = self._body()
+                ids = body.get("item_ids")
+                if not isinstance(ids, list) or not all(isinstance(i, str) for i in ids):
+                    raise ValueError("item_ids must be a list of item IDs")
+                with CARE.lock:
+                    scan = CARE.result
+                if scan is None or body.get("scan_id") != scan.scan_id:
+                    return {"ok": False, "error": "These results are out of date. Scan again."}
+                return careactions.clean_selected(scan, ids, confirm=body.get("confirm") is True)
+            self._change(care_clean)
+            return
+
+        if parsed.path == "/api/care/scan":
+            self._send_json({"ok": True}, 202) if CARE.start() else self._send_json({"ok": False, "error": "A scan is already running."}, 409)
+            return
+
+        if parsed.path == "/api/care/cancel":
+            CARE.cancel_event.set()
+            self._send_json({"ok": True})
+            return
+
+        if parsed.path in {"/api/care/defender", "/api/care/app-updates", "/api/care/app-update", "/api/care/settings"}:
+            try:
+                body = self._body()
+                result = {
+                    "defender": lambda: carehost.defender_action(str(body.get("action") or "")),
+                    "app-updates": carehost.app_updates,
+                    "app-update": lambda: carehost.update_app(str(body.get("id") or "")),
+                    "settings": lambda: carehost.open_settings(str(body.get("page") or "")),
+                }[parsed.path.rsplit("/", 1)[-1]]()
+            except (ValueError, OSError) as exc:
+                result = {"ok": False, "error": str(exc)}
+            self._send_json(result, 200 if result["ok"] else 400)
             return
 
         if parsed.path == "/api/recycle-bin/empty":

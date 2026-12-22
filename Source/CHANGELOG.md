@@ -10,6 +10,9 @@
 
 ### Changed
 
+- New look. Each section has its own colour and illustration, and its landing page has one Scan button that runs Smart Care and opens that section. The full audit is a link beside it.
+- The menu is grouped into the six care sections and Tools. Display controls moved to Scan settings.
+- Pages fit the window down to 980x640. Long lists scroll inside their own panel.
 - Smart Care replaces Quick Clean in the menu. The Quick Clean page still opens at `#quick`, and `reconspace clean` is unchanged.
 - `--port 0` asks for any free port.
 

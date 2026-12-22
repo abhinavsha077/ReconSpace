@@ -51,8 +51,8 @@ def _port(value: str) -> int:
         number = int(value)
     except ValueError as exc:
         raise argparse.ArgumentTypeError("must be a whole-number TCP port") from exc
-    if not 1 <= number <= 65535:
-        raise argparse.ArgumentTypeError("must be between 1 and 65535")
+    if not 0 <= number <= 65535:
+        raise argparse.ArgumentTypeError("must be between 0 (any free port) and 65535")
     return number
 
 

@@ -281,7 +281,7 @@ def _html() -> str:
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='18' fill='%23111e35'/%3E%3Ccircle cx='32' cy='32' r='18' fill='none' stroke='%2368dce5' stroke-width='4'/%3E%3Ccircle cx='32' cy='32' r='5' fill='%23dfffff'/%3E%3C/svg%3E" />
 <style>__CARE_CSS__</style>
 </head>
-<body data-page="home">
+<body data-page="care">
 <!-- Global SVG Gradient Definitions & Symbols -->
 <svg style="position:absolute;width:0;height:0;overflow:hidden;pointer-events:none;" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
   <defs>
@@ -401,18 +401,17 @@ def _html() -> str:
   </div>
   <nav class="rail-nav" aria-label="Main navigation">
     <span id="railSelection" class="rail-selection" aria-hidden="true"></span>
-    <span class="rail-label">Care</span>
     <button type="button" class="rail-item active" data-page="care"><span class="rail-icon"><svg viewBox="0 0 24 24" width="20" height="20"><use href="#cmm-ico-smart"/></svg></span><span>Smart Care</span></button>
-    <button type="button" class="rail-item" data-page="home"><span class="rail-icon"><svg viewBox="0 0 24 24" width="20" height="20"><use href="#cmm-ico-reports"/></svg></span><span>Smart Audit</span></button>
     <button type="button" class="rail-item" data-page="cleanup"><span class="rail-icon"><svg viewBox="0 0 24 24" width="20" height="20"><use href="#cmm-ico-clean"/></svg></span><span>Cleanup</span></button>
     <button type="button" class="rail-item" data-page="protection"><span class="rail-icon"><svg viewBox="0 0 24 24" width="20" height="20"><use href="#cmm-ico-protection"/></svg></span><span>Protection</span></button>
-    <button type="button" class="rail-item" data-page="benchmark"><span class="rail-icon"><svg viewBox="0 0 24 24" width="20" height="20"><use href="#cmm-ico-protection"/></svg></span><span>Benchmark</span></button>
-    <button type="button" class="rail-item" data-page="optimizer"><span class="rail-icon"><svg viewBox="0 0 24 24" width="20" height="20"><use href="#cmm-ico-opt"/></svg></span><span>Optimizer</span></button>
     <button type="button" class="rail-item" data-page="performance"><span class="rail-icon"><svg viewBox="0 0 24 24" width="20" height="20"><use href="#cmm-ico-performance"/></svg></span><span>Performance</span></button>
-    <span class="rail-label">Manage</span>
-    <button type="button" class="rail-item" data-page="manage"><span class="rail-icon"><svg viewBox="0 0 24 24" width="20" height="20"><use href="#cmm-ico-applications"/></svg></span><span>Apps &amp; Startup</span></button>
     <button type="button" class="rail-item" data-page="applications"><span class="rail-icon"><svg viewBox="0 0 24 24" width="20" height="20"><use href="#cmm-ico-applications"/></svg></span><span>Applications</span></button>
     <button type="button" class="rail-item" data-page="clutter"><span class="rail-icon"><svg viewBox="0 0 24 24" width="20" height="20"><use href="#cmm-ico-clutter"/></svg></span><span>My Clutter</span></button>
+    <span class="rail-label">Tools</span>
+    <button type="button" class="rail-item" data-page="manage"><span class="rail-icon"><svg viewBox="0 0 24 24" width="20" height="20"><use href="#cmm-ico-applications"/></svg></span><span>Apps &amp; Startup</span></button>
+    <button type="button" class="rail-item" data-page="optimizer"><span class="rail-icon"><svg viewBox="0 0 24 24" width="20" height="20"><use href="#cmm-ico-opt"/></svg></span><span>Optimizer</span></button>
+    <button type="button" class="rail-item" data-page="benchmark"><span class="rail-icon"><svg viewBox="0 0 24 24" width="20" height="20"><use href="#cmm-ico-protection"/></svg></span><span>Benchmark</span></button>
+    <button type="button" class="rail-item" data-page="home"><span class="rail-icon"><svg viewBox="0 0 24 24" width="20" height="20"><use href="#cmm-ico-reports"/></svg></span><span>Smart Audit</span></button>
     <button type="button" class="rail-item" data-page="reports"><span class="rail-icon"><svg viewBox="0 0 24 24" width="20" height="20"><use href="#cmm-ico-reports"/></svg></span><span>Reports</span></button>
     <button type="button" class="rail-item" data-page="ai"><span class="rail-icon"><svg viewBox="0 0 24 24" width="20" height="20"><use href="#cmm-ico-ai"/></svg></span><span>AI Advisor</span></button>
   </nav>
@@ -445,7 +444,7 @@ def _html() -> str:
     </div>
     <div class="care-visual" data-parallax aria-hidden="true">
       <span class="scene-halo"></span><span class="scene-ring ring-one"></span><span class="scene-ring ring-two"></span>
-      <div class="parallax-object"><img class="desktop-art" src="/assets/care-desktop.png" alt="" fetchpriority="high" width="400" height="350"></div>
+      <div class="parallax-object"><img class="desktop-art" src="/assets/care-smart.webp" alt="" fetchpriority="high" width="400" height="350"></div>
     </div>
   </div>
   <div id="welcomeActions" class="welcome-actions">
@@ -1077,9 +1076,22 @@ function navigatePage(name,updateHistory=true){
     pageTransition.finished.then(()=>{if(sequence===navigationSequence&&currentPage===name)CareMotion.reveal();},()=>{});
   }else {update();CareMotion.reveal();}
 }
+// What each section offers before anything is scanned: headline, text, then icon, title and detail.
+const LANDINGS={
+ cleanup:['Clear out what your PC no longer needs','Temporary files, caches and logs build up quietly. See what is there and choose what goes.',[['clean','System junk','Temporary files, crash reports and old logs'],['applications','Browser and app caches','Sign-ins, bookmarks and history stay'],['reports','Always recoverable','Everything goes to the Recycle Bin first']]],
+ protection:['Check who can see, hear and find you','A quick look at Microsoft Defender, app permissions and the traces your browsers keep.',[['protection','Microsoft Defender','Status, quick scan and definitions'],['settings','App permissions','Camera, microphone and location'],['clean','Browsing traces','History, cookies and recent files']]],
+ performance:['Give your PC some breathing room','Decide what starts with Windows and run small fixes when something feels slow.',[['performance','Startup apps','Choose what opens when you sign in'],['opt','Quick fixes','Memory, DNS, Explorer and search'],['protection','Nothing hidden','Every fix says what it does first']]],
+ applications:['Keep your apps current','Find apps with newer versions, and remove the ones you have stopped using.',[['applications','App updates','Checked with Windows Package Manager'],['clean','Uninstall','Including the folders apps leave behind'],['performance','Startup','Switch apps off without removing them']]],
+ clutter:['Find the files you forgot about','Large files, old downloads and exact copies, with one copy always kept.',[['clutter','Large and old files','Over 100 MB, or untouched for a year'],['applications','Old downloads','Installers and archives you have used'],['reports','Duplicates','Matched by content, not by name']]],
+};
+function landingHtml(art,title,text,points,foot){
+  const icon=id=>`<svg viewBox="0 0 24 24" aria-hidden="true"><use href="#cmm-ico-${id}"/></svg>`;
+  return `<section class="landing"><div class="landing-main"><div class="landing-art" data-parallax aria-hidden="true"><div class="parallax-object">${careArtwork(art)}</div></div><div class="landing-copy"><h2>${title}</h2><p>${text}</p><ul class="landing-points">${points.map(([i,b,s])=>`<li>${icon(i)}<span><b>${b}</b><small>${s}</small></span></li>`).join('')}</ul></div></div><div class="landing-foot">${foot}</div></section>`;
+}
 function moduleWelcome(name){
+  if(LANDINGS[name])return landingHtml(name,...LANDINGS[name],`<button type="button" class="sc-round" onclick="SmartCare.start('${name}')">Scan</button><button type="button" class="sc-link" onclick="CareFlow.setup('${name}')">Full drive audit</button>`);
   const p=PAGES[name];
-  return `<section class="module-welcome"><div class="module-art" data-parallax><div class="parallax-object">${careArtwork(name)}</div></div><div class="module-welcome-copy"><span class="smart-eyebrow">Your PC, understood</span><h2>${esc(p.title)}</h2><p>${esc(p.description)}</p><p class="small">Start a read-only audit to discover real evidence. Nothing is removed or changed.</p>${['cleanup','protection','performance','applications','clutter'].includes(name)?`<button onclick="CareFlow.setup(\'${name}\')">Scan & review →</button>`:'<button onclick="navigatePage(\'home\')">Go to Smart Audit</button>'}${name==='reports'?'<label class="import-button">Import report JSON<input aria-label="Import report JSON" type="file" accept=".json,application/json" onchange="handleReportImport(event)"></label>':''}</div></section>`;
+  return `<section class="module-welcome"><div class="module-art" data-parallax><div class="parallax-object">${careArtwork(name)}</div></div><div class="module-welcome-copy"><h2>${esc(p.title)}</h2><p>${esc(p.description)}</p><p class="small">Reports come from a full audit, which only reads.</p><button onclick="navigatePage('home')">Go to Smart Audit</button>${name==='reports'?'<label class="import-button">Import report JSON<input aria-label="Import report JSON" type="file" accept=".json,application/json" onchange="handleReportImport(event)"></label>':''}</div></section>`;
 }
 function renderCareResults(){
   if(!REPORT)return;
@@ -3622,7 +3634,8 @@ $$('.care-tile').forEach((tile,index)=>{
   tile.onkeydown=event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();navigatePage(page);}};
 });
 addEventListener('popstate',()=>navigatePage(location.hash.slice(1)||'care',false));
-navigatePage(location.hash.slice(1)||'care',false);
+// The first page appears directly; only later moves between pages are animated.
+applyPage(location.hash.slice(1)||'care',false);CareMotion.marker();
 
 function planMarkdown(){
   let items=(REPORT.findings||[]).filter(f=>['probably_safe_cleanup','manual_review'].includes(f.disposition)&&(f.estimated_reclaimable_bytes||0)>0).sort((a,b)=>(b.priority_score||0)-(a.priority_score||0));
@@ -3861,7 +3874,7 @@ poll();
 loadDetectedCLIs();
 </script>
 </body>
-</html>'''.replace("__PROFILES__", profiles).replace("__VERSION__", __version__).replace("__CARE_CSS__", "\n".join(files("reconspace").joinpath("assets", name).read_text(encoding="utf-8") for name in ("care.css", "experience.css", "care-flow.css", "benchmark.css", "optimizer.css", "quick-clean.css", "smart-care.css", "desktop-shell.css"))).replace("__CARE_MOTION__", files("reconspace").joinpath("assets/care-motion.js").read_text(encoding="utf-8")).replace("__SPACE_LENS__", files("reconspace").joinpath("assets/space-lens.js").read_text(encoding="utf-8")).replace("__CARE_FLOW__", files("reconspace").joinpath("assets/care-flow.js").read_text(encoding="utf-8")).replace("__BENCHMARK_JS__", files("reconspace").joinpath("assets/benchmark.js").read_text(encoding="utf-8")).replace("__OPTIMIZER_JS__", files("reconspace").joinpath("assets/optimizer.js").read_text(encoding="utf-8")).replace("__QUICK_CLEAN_JS__", "\n".join(files("reconspace").joinpath("assets", name).read_text(encoding="utf-8") for name in ("quick-clean.js", "apps-startup.js", "smart-care.js")))
+</html>'''.replace("__PROFILES__", profiles).replace("__VERSION__", __version__).replace("__CARE_CSS__", "\n".join(files("reconspace").joinpath("assets", name).read_text(encoding="utf-8") for name in ("care.css", "experience.css", "care-flow.css", "benchmark.css", "optimizer.css", "quick-clean.css", "smart-care.css", "theme.css", "desktop-shell.css"))).replace("__CARE_MOTION__", files("reconspace").joinpath("assets/care-motion.js").read_text(encoding="utf-8")).replace("__SPACE_LENS__", files("reconspace").joinpath("assets/space-lens.js").read_text(encoding="utf-8")).replace("__CARE_FLOW__", files("reconspace").joinpath("assets/care-flow.js").read_text(encoding="utf-8")).replace("__BENCHMARK_JS__", files("reconspace").joinpath("assets/benchmark.js").read_text(encoding="utf-8")).replace("__OPTIMIZER_JS__", files("reconspace").joinpath("assets/optimizer.js").read_text(encoding="utf-8")).replace("__QUICK_CLEAN_JS__", "\n".join(files("reconspace").joinpath("assets", name).read_text(encoding="utf-8") for name in ("quick-clean.js", "apps-startup.js", "smart-care.js")))
 
 
 @lru_cache(maxsize=1)
@@ -3945,10 +3958,10 @@ class Handler(BaseHTTPRequestHandler):
         if not self._host_ok():
             self._send_json({"error": "unexpected host name"}, 403)
             return
-        if parsed.path in {f"/assets/care-{name}.png" for name in ("desktop", "storage", "protection", "performance", "applications", "clutter")}:
+        if parsed.path in {f"/assets/care-{name}.webp" for name in ("smart", "cleanup", "protection", "performance", "applications", "clutter")}:
             payload = files("reconspace").joinpath("assets", parsed.path.rsplit("/", 1)[-1]).read_bytes()
             self.send_response(200)
-            self._headers("image/png", len(payload))
+            self._headers("image/webp", len(payload))
             self.end_headers()
             self.wfile.write(payload)
             return

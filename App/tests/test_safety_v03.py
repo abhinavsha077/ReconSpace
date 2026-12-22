@@ -31,7 +31,7 @@ BANNED_COMMAND_FRAGMENTS = [
 # Every route that can change the PC. Adding one here is a deliberate decision: it must go
 # through Handler._change (one at a time) and refuse to act without confirm=true.
 CHANGING_ROUTES = {
-    "/api/execute-cleanup", "/api/action/apply", "/api/action/execute", "/api/quick-clean/run", "/api/recycle-bin/empty",
+    "/api/execute-cleanup", "/api/action/apply", "/api/action/execute", "/api/quick-clean/run", "/api/care/clean", "/api/recycle-bin/empty",
     "/api/actions/apply", "/api/actions/execute", "/api/actions/rollback", "/api/debloat/toggle",
     "/api/startup/toggle", "/api/apps/uninstall", "/api/apps/leftovers/clean",
 }

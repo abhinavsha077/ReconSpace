@@ -62,10 +62,10 @@ class WebAppTests(unittest.TestCase):
 
     def test_landing_artwork_is_a_local_packaged_png(self):
         from importlib.resources import files
-        with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/assets/care-desktop.png", timeout=3) as response:
-            self.assertEqual(response.headers.get("Content-Type"), "image/png")
+        with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/assets/care-smart.webp", timeout=3) as response:
+            self.assertEqual(response.headers.get("Content-Type"), "image/webp")
             self.assertEqual(response.headers.get("X-Content-Type-Options"), "nosniff")
-            self.assertEqual(response.read(), files("reconspace").joinpath("assets/care-desktop.png").read_bytes())
+            self.assertEqual(response.read(), files("reconspace").joinpath("assets/care-smart.webp").read_bytes())
 
     def test_asset_route_does_not_expose_other_local_files(self):
         status, _ = self.request("/assets/../webapp.py")
