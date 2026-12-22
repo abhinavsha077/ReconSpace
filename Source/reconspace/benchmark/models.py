@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, fields
 from enum import Enum
 from typing import Any
 
@@ -240,3 +240,26 @@ class RemediationPlan:
         res = asdict(self)
         res["actions"] = [a.to_dict() for a in self.actions]
         return res
+
+
+def _known(cls: type, data: dict[str, Any]) -> dict[str, Any]:
+    return {f.name: data[f.name] for f in fields(cls) if f.name in data}
+
+
+def report_from_dict(data: dict[str, Any]) -> BenchmarkReport:
+    """Rebuild a report from its own to_dict() output. Raw evidence is not restored."""
+    raw_scores = data.get("scores") or {}
+    scores = BenchmarkScore(**{
+        "compliance_pct": None, "coverage_pct": None, "grade": "N/A", "provisional": False, "pass_weight": 0, "fail_weight": 0,
+        "unresolved_weight": 0, "evaluated_weight": 0, "total_applicable_weight": 0, **_known(BenchmarkScore, raw_scores),
+        "categories": {key: CategoryScore(**_known(CategoryScore, value)) for key, value in (raw_scores.get("categories") or {}).items()},
+    })
+    assessments = []
+    for row in data.get("assessments") or []:
+        values = _known(AssessmentResult, row)
+        values["status"] = AssessmentStatus(values["status"])
+        values["provenance"] = Provenance(values["provenance"])
+        if values.get("semantic_state"):
+            values["semantic_state"] = SemanticState(values["semantic_state"])
+        assessments.append(AssessmentResult(**values))
+    return BenchmarkReport(**{**_known(BenchmarkReport, data), "scores": scores, "assessments": assessments, "evidence": {}})

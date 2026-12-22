@@ -19,13 +19,13 @@
   let includeElevated = false;
 
   function getToken() {
-    return (window.TOKEN || (new URLSearchParams(window.location.search)).get('token') || '');
+    // The page removes the token from the address bar, so read the shared constant instead.
+    return token;
   }
 
   function apiFetch(url, options = {}) {
-    const token = getToken();
     const headers = Object.assign({}, options.headers || {}, {
-      'X-ReconSpace-Token': token,
+      'X-ReconSpace-Token': getToken(),
       'Accept': 'application/json'
     });
     return fetch(url, Object.assign({}, options, { headers }));
@@ -508,5 +508,4 @@
     exportReport
   };
 
-  document.addEventListener('DOMContentLoaded', init);
 })(window);

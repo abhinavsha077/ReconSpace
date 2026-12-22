@@ -4,7 +4,6 @@ import hashlib
 import time
 import uuid
 from datetime import datetime, timezone, timedelta
-from typing import Any
 
 from .models import (
     AssessmentResult,

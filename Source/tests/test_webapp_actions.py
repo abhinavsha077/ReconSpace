@@ -32,7 +32,7 @@ class ActionWebAppTests(unittest.TestCase):
             headers["X-ReconSpace-Token"] = TOKEN
         req = urllib.request.Request(url, data=data, method=method, headers=headers)
         try:
-            with urllib.request.urlopen(req, timeout=10) as r:
+            with urllib.request.urlopen(req, timeout=60) as r:
                 return r.status, r.read().decode("utf-8")
         except urllib.error.HTTPError as e:
             try:

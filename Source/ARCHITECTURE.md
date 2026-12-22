@@ -96,7 +96,7 @@ The scanner does not retain a full record for every file. It retains:
 
 Rule packs are validated before traversal. The lowest requested file-rule threshold can lower the metadata-retention threshold, but a 1 MiB floor prevents a rule from forcing millions of tiny-file records into memory. The pool retains at most 10,000 candidates and reports omissions explicitly if the bound is reached.
 
-Directory aggregation still scales with directory count because every traversed directory needs a recursive total. A future optional indexed/MFT backend could accelerate NTFS scans, but an unverified raw-disk parser is intentionally not part of 0.4.
+Directory aggregation still scales with directory count because every traversed directory needs a recursive total. On a hard disk, with administrator rights, `mft.py` reads the NTFS file table instead. It checks a sample against Windows' own listing and falls back to walking folders if they differ.
 
 ## Accuracy model
 
@@ -130,7 +130,7 @@ A missing optional Windows tool on Linux, or an unavailable Docker/Hyper-V featu
 
 - The dashboard binds only to loopback and requires a random per-process token.
 - The token is removed from the visible URL after initialization and sent in an API header.
-- The dashboard has no cleanup, delete, uninstall, prune, remove, or execute route.
+- The dashboard can change the PC only through the routes listed in `tests/test_safety_v03.py`, one change at a time.
 - Rule packs are JSON data, not plugins; execution/action fields are rejected.
 - No online reputation or file upload is performed.
 - Report exports occur only when the user supplies a destination.
@@ -138,4 +138,4 @@ A missing optional Windows tool on Linux, or an unavailable Docker/Hyper-V featu
 
 ## Future architecture
 
-The recommended next major work is an optional, independently testable acceleration/index layer and a richer ownership graph—not a cleanup engine. See `RESEARCH_AND_ROADMAP.md`.
+The next major work is a richer ownership graph. See `RESEARCH_AND_ROADMAP.md`.

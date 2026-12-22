@@ -89,14 +89,48 @@ def _write_requested(path: str, content: str) -> None:
     print(destination)
 
 
+def _clean(args: argparse.Namespace) -> None:
+    from . import quickclean
+    from .plan import _bytes
+    from .runner import empty_recycle_bin
+
+    found = quickclean.scan()
+    wanted = {x.strip() for x in args.items.split(",") if x.strip()}
+    chosen = [i for i in found["items"] if (i["id"] in wanted if wanted else i["recommended"]) and i["available"]]
+    if not args.confirm:
+        if args.json:
+            print(json.dumps(found, indent=2, ensure_ascii=False))
+            return
+        picked = {i["id"] for i in chosen}
+        for item in found["items"]:
+            note = f"close {', '.join(item['close_first'])} first" if item["close_first"] else "needs administrator" if not item["available"] else ""
+            print(f"[{'x' if item['id'] in picked else ' '}] {_bytes(item['size_bytes']):>10}  {item['id']:<32} {item['title']}{f'  ({note})' if note else ''}")
+        print(f"\n{_bytes(sum(i['size_bytes'] for i in chosen))} selected. Add --confirm to move it to the Recycle Bin.")
+        return
+    result = quickclean.clean([i["id"] for i in chosen], confirm=True)
+    if result["ok"] and args.empty_recycle_bin:
+        ok, freed, message = empty_recycle_bin(confirm=True)
+        result["recycle_bin_emptied"] = {"ok": ok, "freed_bytes": freed, "message": message}
+    if args.json:
+        print(json.dumps(result, indent=2, ensure_ascii=False))
+    elif not result["ok"]:
+        print(result["error"])
+    else:
+        for action in result["actions"]:
+            print(f"{action['title']}: {action['detail']}")
+        print(f"\n{_bytes(result['moved_bytes'])} moved to the Recycle Bin.", result.get("recycle_bin_emptied", {}).get("message", ""))
+    if not result["ok"]:
+        raise SystemExit(1)
+
+
 def _main() -> None:
     parser = argparse.ArgumentParser(
         prog="reconspace",
-        description="Read-only Windows storage, software, ownership and tooling reconnaissance.",
+        description="Windows storage audit, cleanup and optimization. Audits only read; changes need --confirm.",
     )
     sub = parser.add_subparsers(dest="command")
 
-    serve_p = sub.add_parser("serve", help="Open the local read-only dashboard")
+    serve_p = sub.add_parser("serve", help="Open the local dashboard")
     serve_p.add_argument("--port", type=_port, default=8765)
     serve_p.add_argument("--no-browser", action="store_true")
 
@@ -203,13 +237,18 @@ def _main() -> None:
     ai_p.add_argument("--json", action="store_true", help="Output structured recommendations as JSON")
     ai_p.add_argument("--output", help="Optional path to write output (Markdown or JSON)")
 
-    
+    clean_p = sub.add_parser("clean", help="Measure temporary files and app caches, and optionally recycle them")
+    clean_p.add_argument("--items", default="", help="Comma-separated item IDs (default: recommended items)")
+    clean_p.add_argument("--confirm", action="store_true", help="Move the items to the Recycle Bin. Without this, only a list is shown")
+    clean_p.add_argument("--empty-recycle-bin", action="store_true", help="With --confirm: permanently empty the whole Recycle Bin afterwards")
+    clean_p.add_argument("--json", action="store_true", help="Output JSON")
+
     opt_p = sub.add_parser("optimize", help="Generate or execute hardware-aware system optimizations and debloat")
     opt_p.add_argument("--dry-run", action="store_true", default=False, help="Simulate optimization actions without modifying system")
     opt_p.add_argument("--confirm", action="store_true", default=False, help="Explicit confirmation to execute optimization actions")
     opt_p.add_argument("--rollback", default="", help="Rollback previously applied actions using a signed ledger ID or path")
     opt_p.add_argument("--export-intune", default="", help="Export standalone Intune Proactive Remediation ZIP package")
-    opt_p.add_argument("--items", default="", help="Comma-separated action IDs to execute (default: all)")
+    opt_p.add_argument("--items", default="", help="Comma-separated action IDs to execute (default: recommended items)")
     opt_p.add_argument("--json", action="store_true", help="Output result as JSON")
     opt_p.add_argument("--output", help="Write JSON output to file")
 
@@ -225,7 +264,10 @@ def _main() -> None:
         serve("127.0.0.1", getattr(args, "port", 8765), not getattr(args, "no_browser", False))
         return
 
-    
+    if args.command == "clean":
+        _clean(args)
+        return
+
     if args.command == "optimize":
         if args.export_intune:
             out_zip = Path(args.export_intune)
@@ -234,7 +276,7 @@ def _main() -> None:
             return
 
         if args.rollback:
-            res = rollback_action_ledger(args.rollback)
+            res = rollback_action_ledger(args.rollback, allow_path=True)
             out_str = json.dumps(res, indent=2, ensure_ascii=False)
             if args.output:
                 _write_requested(args.output, out_str)

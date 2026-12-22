@@ -13,6 +13,10 @@ def file_reclaim_basis(record: Any, fraction: float = 1.0) -> tuple[int, dict[st
     Otherwise allocated/size-on-disk bytes are preferred when available; logical
     size is retained only as an explicitly labeled fallback estimate.
     """
+    from .scanner import hydrate_physical
+
+    if hasattr(record, "allocated_bytes") and hasattr(record, "path"):
+        hydrate_physical(record)
     logical = max(0, int(getattr(record, "size_bytes", 0) or 0))
     links = max(1, int(getattr(record, "link_count", 1) or 1))
     allocated_raw = getattr(record, "allocated_bytes", None)

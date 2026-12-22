@@ -2,12 +2,15 @@ from __future__ import annotations
 
 import argparse
 import errno
+import io
 import json
 import ntpath
 import os
 import secrets
+import sys
 import threading
 import webbrowser
+from functools import lru_cache
 from importlib.resources import files
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
@@ -19,7 +22,6 @@ from .ai_advisor import (
     build_advisor_prompt,
     detect_available_clis,
     query_ai_advisor,
-    render_ai_review_markdown,
 )
 from .debloat import (
     apply_debloat_tweak,
@@ -27,16 +29,13 @@ from .debloat import (
     get_tweak_status,
     list_all_tweaks,
 )
-from .maintenance import (
-    flush_dns,
-    get_all_maintenance_status,
-    get_ram_info,
-    purge_standby_ram,
-    restart_search_indexer,
-)
+from .maintenance import get_all_maintenance_status, get_ram_info, purge_standby_ram, run_maintenance_task
 from .duplicates import DuplicateScanCancelled
+from .windows_collectors import start_detached
 from .engine import AuditConfig, PROFILE_DEFAULTS, run_audit
+from .runner import empty_recycle_bin, execute_action_pipeline, protect_last_copies, query_recycle_bin
 from .scanner import ScanCancelled
+from . import apps, history, quickclean, startup
 from .actions import (
     build_action_plan,
     execute_action_plan,
@@ -44,14 +43,13 @@ from .actions import (
     export_fleet_intune,
     list_action_ledgers,
 )
+from .benchmark.models import report_from_dict
 from .benchmark import (
-    BenchmarkReport,
     build_remediation_plan,
     export_findings_csv,
     export_report_html,
     export_report_json,
     get_catalog_manifests,
-    get_profile_manifest,
     run_benchmark_audit,
 )
 
@@ -104,6 +102,45 @@ class AuditState:
 STATE = AuditState()
 TOKEN = secrets.token_urlsafe(24)
 EXECUTE_CLEANUP_ROUTE = "/api/execute-cleanup"
+LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
+# One change to the PC at a time, whichever screen asked for it.
+CHANGE_LOCK = threading.Lock()
+
+
+def _forget_recycled(report: dict, recycled: set[str]) -> None:
+    """Drop cleaned files from the stored report so a page reload does not list them again."""
+    def gone(path: object) -> bool:
+        return os.path.normcase(str(path or "")) in recycled
+
+    for section in ("findings", "top_files", "top_directories"):
+        report[section] = [row for row in report.get(section) or [] if not gone(row.get("path"))]
+    groups = []
+    for group in report.get("duplicates") or []:
+        group["paths"] = [path for path in group.get("paths") or [] if not gone(path)]
+        group["recyclable_paths"] = [path for path in group.get("recyclable_paths") or [] if not gone(path)]
+        if len(group["paths"]) > 1:
+            groups.append(group)
+    report["duplicates"] = groups
+
+
+def _restart_as_admin() -> tuple[bool, str]:
+    """Ask Windows to start a second, elevated copy. Windows shows its own approval prompt."""
+    if os.name != "nt":
+        return False, "Administrator restart is available on Windows only."
+    import ctypes
+
+    script = os.path.abspath(sys.argv[0]) if sys.argv and sys.argv[0] else ""
+    if getattr(sys, "frozen", False):
+        arguments = "serve"
+    elif script.lower().endswith(".pyz"):
+        arguments = f'"{script}" serve'
+    else:
+        arguments = "-m reconspace serve"
+    folder = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    code = ctypes.windll.shell32.ShellExecuteW(None, "runas", sys.executable, arguments, folder if os.path.isdir(folder) else None, 1)
+    if code <= 32:
+        return False, "Windows did not start ReconSpace as administrator. The prompt may have been declined."
+    return True, "ReconSpace is opening as administrator in a new tab. You can close this one."
 
 
 class BenchmarkState:
@@ -318,12 +355,14 @@ def _html() -> str:
     <span id="railSelection" class="rail-selection" aria-hidden="true"></span>
     <span class="rail-label">Care</span>
     <button type="button" class="rail-item active" data-page="home"><span class="rail-icon"><svg viewBox="0 0 24 24" width="20" height="20"><use href="#cmm-ico-smart"/></svg></span><span>Smart Audit</span></button>
+    <button type="button" class="rail-item" data-page="quick"><span class="rail-icon"><svg viewBox="0 0 24 24" width="20" height="20"><use href="#cmm-ico-clean"/></svg></span><span>Quick Clean</span></button>
     <button type="button" class="rail-item" data-page="cleanup"><span class="rail-icon"><svg viewBox="0 0 24 24" width="20" height="20"><use href="#cmm-ico-clean"/></svg></span><span>Cleanup</span></button>
     <button type="button" class="rail-item" data-page="protection"><span class="rail-icon"><svg viewBox="0 0 24 24" width="20" height="20"><use href="#cmm-ico-protection"/></svg></span><span>Protection</span></button>
     <button type="button" class="rail-item" data-page="benchmark"><span class="rail-icon"><svg viewBox="0 0 24 24" width="20" height="20"><use href="#cmm-ico-protection"/></svg></span><span>Benchmark</span></button>
     <button type="button" class="rail-item" data-page="optimizer"><span class="rail-icon"><svg viewBox="0 0 24 24" width="20" height="20"><use href="#cmm-ico-opt"/></svg></span><span>Optimizer</span></button>
     <button type="button" class="rail-item" data-page="performance"><span class="rail-icon"><svg viewBox="0 0 24 24" width="20" height="20"><use href="#cmm-ico-performance"/></svg></span><span>Performance</span></button>
     <span class="rail-label">Manage</span>
+    <button type="button" class="rail-item" data-page="manage"><span class="rail-icon"><svg viewBox="0 0 24 24" width="20" height="20"><use href="#cmm-ico-applications"/></svg></span><span>Apps &amp; Startup</span></button>
     <button type="button" class="rail-item" data-page="applications"><span class="rail-icon"><svg viewBox="0 0 24 24" width="20" height="20"><use href="#cmm-ico-applications"/></svg></span><span>Applications</span></button>
     <button type="button" class="rail-item" data-page="clutter"><span class="rail-icon"><svg viewBox="0 0 24 24" width="20" height="20"><use href="#cmm-ico-clutter"/></svg></span><span>My Clutter</span></button>
     <button type="button" class="rail-item" data-page="reports"><span class="rail-icon"><svg viewBox="0 0 24 24" width="20" height="20"><use href="#cmm-ico-reports"/></svg></span><span>Reports</span></button>
@@ -331,7 +370,7 @@ def _html() -> str:
   </nav>
   <div class="badges">
     <button type="button" class="assistant-card" data-page="ai" title="Open AI Audit Advisor"><span class="assistant-orb" style="background:linear-gradient(135deg,#9cd8e4,#38bdf8)"><svg viewBox="0 0 24 24" width="18" height="18"><use href="#cmm-ico-ai"/></svg></span><span><b>✦ AI Advisor</b><small id="topAiSub">Intelligent system review</small></span><span style="font-size:18px;color:var(--text-dim)">›</span></button>
-    <span class="badge">● READ-ONLY ENGINE</span>
+    <span class="badge" title="Audits only read. Changes need your confirmation.">● NOTHING CHANGES WITHOUT YOU</span>
     <button type="button" class="rail-item" data-page="settings"><span class="rail-icon"><svg viewBox="0 0 24 24" width="18" height="18"><use href="#cmm-ico-settings"/></svg></span><span>Scan settings</span></button>
   </div>
 </header>
@@ -363,7 +402,7 @@ def _html() -> str:
   </div>
   <div id="welcomeActions" class="welcome-actions">
     <button type="button" class="scope-choice" onclick="navigatePage('settings')"><span id="scopeSummary">C:\ · Deep audit</span><span>Change scope ›</span></button>
-    <p class="welcome-note">An audit only. Your files stay exactly where they are.</p>
+    <p class="welcome-note">An audit only reads. Short on space? <button type="button" class="link-button" onclick="navigatePage('quick')">Use Quick Clean</button></p>
   </div>
   <div class="care-strip" aria-label="Smart Audit coverage">
     <div class="care-tile cleanup" tabindex="0" role="button" onclick="navigatePage('cleanup')">
@@ -475,7 +514,7 @@ def _html() -> str:
 
 <!-- Live Audit Execution Monitor (Always Visible & Informative) -->
 <div class="monitor-card" id="liveMonitor">
-  <div class="scan-spotlight"><div class="scan-orbit"><div class="scan-orbit-ring"></div><span id="scanOrbitIcon"></span></div><span class="smart-eyebrow">Getting to know your PC</span><h2 id="scanHeadline">A little care, in progress.</h2><p id="scanPhase">Preparing your audit…</p><button id="cancelSpotlight" type="button" class="secondary" disabled onclick="document.querySelector('#cancel').click()">Stop audit</button></div>
+  <div class="scan-spotlight"><div class="scan-orbit"><div class="scan-orbit-ring"></div><span id="scanOrbitIcon"></span></div><span class="smart-eyebrow">Getting to know your PC</span><h2 id="scanHeadline">A little care, in progress.</h2><p id="scanPhase">Preparing your audit…</p><p id="slowDiskHint" class="small hidden">This is a hard disk. An administrator scan reads its file list directly, which is usually much faster. <button type="button" class="link-button" onclick="restartAsAdmin()">Restart as administrator</button></p><button id="cancelSpotlight" type="button" class="secondary" disabled onclick="document.querySelector('#cancel').click()">Stop audit</button></div>
   <div class="monitor-top">
     <div class="monitor-status">
       <span id="statusPill" class="status-pill idle">
@@ -629,6 +668,7 @@ __SPACE_LENS__
 __CARE_FLOW__
 __BENCHMARK_JS__
 __OPTIMIZER_JS__
+__QUICK_CLEAN_JS__
 const token=(()=>{const supplied=new URLSearchParams(location.search).get('token')||'';try{if(supplied)sessionStorage.setItem('rs_session',supplied);return supplied||sessionStorage.getItem('rs_session')||'';}catch{return supplied;}})();
 if(token)history.replaceState(null,'',location.pathname+location.hash);
 let REPORT=null,currentView='overview',previousReport=null,pollFailures=0;
@@ -637,14 +677,17 @@ let currentPage='home';
 let iconSerial=0;
 function cmmIcon(name, size=20, extraClass=''){
   const id='care-icon-'+(++iconSerial);
-  const colors={smart:['#ffe6cf','#b7dae1'],clean:['#ffd4bb','#e599aa'],cleanup:['#ffd4bb','#e599aa'],protection:['#bce8e3','#70aaa7'],performance:['#fff0be','#e5b579'],applications:['#dcf2f6','#9ebdc3'],clutter:['#d8edf1','#9ac1c9'],reports:['#c9e4fc','#94b5bb'],ai:['#dbeef2','#a1c2c9'],settings:['#d9e4e6','#98a9ac'],optimizer:['#bce8e3','#70aaa7'],opt:['#bce8e3','#70aaa7']};
+  name={cleanup:'clean',quick:'clean',manage:'applications',benchmark:'protection'}[name]||name;
+  const colors={smart:['#ffe6cf','#b7dae1'],quick:['#ffd4bb','#e599aa'],clean:['#ffd4bb','#e599aa'],cleanup:['#ffd4bb','#e599aa'],protection:['#bce8e3','#70aaa7'],performance:['#fff0be','#e5b579'],applications:['#dcf2f6','#9ebdc3'],clutter:['#d8edf1','#9ac1c9'],reports:['#c9e4fc','#94b5bb'],ai:['#dbeef2','#a1c2c9'],settings:['#d9e4e6','#98a9ac'],optimizer:['#bce8e3','#70aaa7'],opt:['#bce8e3','#70aaa7']};
   const [light,dark]=colors[name]||colors.smart;
   const shapes={smart:'<path d="M32 12l5.5 14.5L52 32l-14.5 5.5L32 52l-5.5-14.5L12 32l14.5-5.5z"/>',clean:'<path d="M13 30a19 19 0 1030-14L32 32z"/><path d="M34 12v16h17A18 18 0 0034 12z"/>',protection:'<path d="M32 10c7 5 12 6 19 7v16c0 12-9 18-19 22C22 51 13 45 13 33V17c7-1 12-2 19-7z"/><path d="M23 32l7 7 12-15" fill="none" stroke="#fff" stroke-width="3"/>',performance:'<path d="M37 9L16 36h14l-3 20 23-30H35z"/>',applications:'<rect x="12" y="12" width="17" height="17" rx="5"/><rect x="35" y="12" width="17" height="17" rx="5"/><rect x="12" y="35" width="17" height="17" rx="5"/><rect x="35" y="35" width="17" height="17" rx="5"/>',clutter:'<path d="M11 18h17l5 6h21v25a5 5 0 01-5 5H16a5 5 0 01-5-5z"/><path d="M15 13h15l5 6h15" fill="none" stroke-width="4"/>',reports:'<rect x="13" y="33" width="9" height="19" rx="3"/><rect x="28" y="23" width="9" height="29" rx="3"/><rect x="43" y="12" width="9" height="40" rx="3"/>',ai:'<path d="M32 10l7 15 15 7-15 7-7 15-7-15-15-7 15-7z"/><circle cx="32" cy="32" r="5" fill="#fff"/>',settings:'<path d="M27 11h10l2 7 7 4 7-1 5 9-5 5v8l-5 9-7-2-7 4-2 6H22l-2-7-7-4-7 1-5-9 5-5v-8l5-9 7 2 7-4z" transform="translate(4 -4) scale(.9)"/><circle cx="32" cy="32" r="8" fill="#4d585a"/>',optimizer:'<path d="M37 9L16 36h14l-3 20 23-30H35z"/>',opt:'<path d="M37 9L16 36h14l-3 20 23-30H35z"/>'};
-  return `<svg class="cmm-icon ${extraClass}" viewBox="0 0 64 64" width="${size}" height="${size}" aria-hidden="true"><defs><linearGradient id="${id}" x2=".8" y2="1"><stop stop-color="${light}"/><stop offset="1" stop-color="${dark}"/></linearGradient></defs><g fill="url(#${id})" stroke="${light}" stroke-width="1.1" stroke-linejoin="round">${shapes[name==='cleanup'?'clean':name]||shapes.smart}</g></svg>`;
+  return `<svg class="cmm-icon ${extraClass}" viewBox="0 0 64 64" width="${size}" height="${size}" aria-hidden="true"><defs><linearGradient id="${id}" x2=".8" y2="1"><stop stop-color="${light}"/><stop offset="1" stop-color="${dark}"/></linearGradient></defs><g fill="url(#${id})" stroke="${light}" stroke-width="1.1" stroke-linejoin="round">${shapes[name]||shapes.smart}</g></svg>`;
 }
 
 const PAGES={
  home:{title:'Smart Audit',icon:cmmIcon('smart',24),description:'A clear picture of your PC, in one scan.',views:['overview','ai_review','plan','health']},
+ quick:{title:'Quick Clean',icon:cmmIcon('clean',24),description:'Clear temporary files and app caches in seconds. No scan needed.',views:[]},
+ manage:{title:'Apps & Startup',icon:cmmIcon('applications',24),description:'Choose what starts with Windows and uninstall what you no longer need.',views:[]},
  cleanup:{title:'Cleanup',icon:cmmIcon('clean',24),description:'Find storage candidates and understand what can be reviewed for cleanup.',views:['cleanup_hub','findings','dirs','files','tooling']},
  protection:{title:'Protection',icon:cmmIcon('protection',24),description:'Inspect publisher signatures, permissions, and persistence evidence.',views:['protection_hub','trust','permissions','startup','services','tasks']},
  benchmark:{title:'Windows Benchmark',icon:cmmIcon('protection',24),description:'Audit and benchmark Windows security posture against CIS, Microsoft SCT, DISA STIG, and Privacy baselines.',views:[]},
@@ -673,14 +716,16 @@ function getOptimizerDashboardHtml(){
       <div class="optimizer-hw-card">
         <span class="hw-title">Storage Drive</span>
         <span id="optHwDrive" class="hw-val">--</span>
-        <span class="hw-sub">Pagefile dynamic calculation</span>
+        <span class="hw-sub">Where Windows is installed</span>
       </div>
       <div class="optimizer-hw-card">
         <span class="hw-title">Safety Status</span>
         <span id="optHwSafety" class="hw-val">Checking...</span>
-        <span class="hw-sub">Restore Point &amp; Inverse Ledger</span>
+        <span class="hw-sub">Changes are recorded so you can undo them</span>
       </div>
     </div>
+
+    <div class="optimizer-tasks" id="optimizerTasks" aria-label="Quick fixes"></div>
 
     <div class="optimizer-toolbar">
       <div class="optimizer-toolbar-group">
@@ -713,7 +758,7 @@ function getOptimizerDashboardHtml(){
     <div class="optimizer-table-wrap">
       <div class="optimizer-table-header">
         <div style="display:flex;align-items:center;gap:10px;">
-          <input type="checkbox" id="optimizerSelectAllCheck" class="optimizer-checkbox" checked>
+          <input type="checkbox" id="optimizerSelectAllCheck" class="optimizer-checkbox" aria-label="Select all available optimizations">
           <span style="font-weight:600;">Optimization Action</span>
         </div>
         <div id="optSelectedCounter">-- selected</div>
@@ -960,158 +1005,6 @@ function getPreScanHub(name){
       </div>
     </div>`;
   }
-  if(name==='cleanup'){
-    return `<div style="margin-top:20px" class="zoom-stage">
-      <div class="hub-hero">
-        <div class="hub-orb" style="background:linear-gradient(135deg,#00f2fe,#4facfe)"><svg viewBox="0 0 24 24" width="34" height="34"><use href="#cmm-ico-clean"/></svg></div>
-        <div>
-          <h2>System &amp; Application Cleanup</h2>
-          <p>Scan caches, package managers, development artifacts, and disposable files safely with zero destructive deletes.</p>
-        </div>
-      </div>
-      <div class="hub-card-grid">
-        <div class="hub-card">
-          <div class="hub-card-head"><div class="hub-card-title"><svg viewBox="0 0 24 24" width="20" height="20" style="margin-right:6px"><use href="#cmm-ico-clean"/></svg> Disposable App Caches (${appCaches.length})</div></div>
-          <div class="hub-card-desc">HTTP, GPU, and package caches across Chrome, Edge, Discord, Spotify, VS Code, and shader caches.</div>
-          <div class="hub-card-value">${bytes(appCacheBytes)}</div>
-          <button type="button" class="secondary" style="margin-top:12px;font-size:11px" onclick="CareFlow.review('app_caches')">Review &amp; Clear App Caches →</button>
-        </div>
-        <div class="hub-card">
-          <div class="hub-card-head"><div class="hub-card-title"><svg viewBox="0 0 24 24" width="20" height="20" style="margin-right:6px"><use href="#cmm-ico-clean"/></svg> System Cache &amp; Temp</div></div>
-          <div class="hub-card-desc">Audit Windows temp, Delivery Optimization, crash dumps, and SoftwareDistribution downloads.</div>
-        </div>
-        <div class="hub-card">
-          <div class="hub-card-head"><div class="hub-card-title"><svg viewBox="0 0 24 24" width="20" height="20" style="margin-right:6px"><use href="#cmm-ico-clean"/></svg> Browser &amp; App Data</div></div>
-          <div class="hub-card-desc">Inspect Chrome, Edge, Brave, and Firefox cache directories and profile footprints.</div>
-        </div>
-        <div class="hub-card">
-          <div class="hub-card-head"><div class="hub-card-title"><svg viewBox="0 0 24 24" width="20" height="20" style="margin-right:6px"><use href="#cmm-ico-performance"/></svg> Developer &amp; Build Caches</div></div>
-          <div class="hub-card-desc">Identify node_modules, Python venvs, pip/npm/cargo caches, and Docker artifacts.</div>
-        </div>
-      </div>
-    </div>`;
-  }
-  if(name==='protection'){
-    return `<div style="margin-top:20px" class="zoom-stage">
-      <div class="hub-hero">
-        <div class="hub-orb" style="background:linear-gradient(135deg,#10b981,#06b6d4)"><svg viewBox="0 0 24 24" width="34" height="34"><use href="#cmm-ico-protection"/></svg></div>
-        <div>
-          <h2>Windows Security &amp; Privacy Health</h2>
-          <p>Audit Microsoft Defender status, background app hardware permissions (webcam, mic, location), and unsigned binaries.</p>
-        </div>
-      </div>
-      <div class="hub-card-grid">
-        <div class="hub-card">
-          <div class="hub-card-head"><div class="hub-card-title"><svg viewBox="0 0 24 24" width="20" height="20" style="margin-right:6px"><use href="#cmm-ico-protection"/></svg> Microsoft Defender Audit</div></div>
-          <div class="hub-card-desc">Inspect real-time protection, signature definition age, and threat detection history.</div>
-        </div>
-        <div class="hub-card">
-          <div class="hub-card-head"><div class="hub-card-title"><svg viewBox="0 0 24 24" width="20" height="20" style="margin-right:6px"><use href="#cmm-ico-protection"/></svg> Privacy &amp; ConsentStore</div></div>
-          <div class="hub-card-desc">Audit Windows CapabilityAccessManager consent permissions for webcam, microphone, and location.</div>
-        </div>
-        <div class="hub-card">
-          <div class="hub-card-head"><div class="hub-card-title"><svg viewBox="0 0 24 24" width="20" height="20" style="margin-right:6px"><use href="#cmm-ico-protection"/></svg> Publisher Trust Verification</div></div>
-          <div class="hub-card-desc">Verify Authenticode digital signatures on active binaries and detect unsigned execution.</div>
-        </div>
-      </div>
-    </div>`;
-  }
-  if(name==='performance'){
-    return `<div style="margin-top:20px" class="zoom-stage">
-      <div class="hub-hero">
-        <div class="hub-orb" style="background:linear-gradient(135deg,#fbbf24,#ef4444)"><svg viewBox="0 0 24 24" width="34" height="34"><use href="#cmm-ico-performance"/></svg></div>
-        <div>
-          <h2>System Performance &amp; Memory Audit</h2>
-          <p>Audit RAM load, working sets of active processes, startup persistence overhead, and system maintenance tasks.</p>
-        </div>
-      </div>
-      <div class="hub-card-grid">
-        <div class="hub-card">
-          <div class="hub-card-head"><div class="hub-card-title"><svg viewBox="0 0 24 24" width="20" height="20" style="margin-right:6px"><use href="#cmm-ico-performance"/></svg> RAM &amp; Memory Distribution</div></div>
-          <div class="hub-card-desc">Physical and virtual memory breakdown with working set analysis for resource-heavy apps.</div>
-        </div>
-        <div class="hub-card">
-          <div class="hub-card-head"><div class="hub-card-title"><svg viewBox="0 0 24 24" width="20" height="20" style="margin-right:6px"><use href="#cmm-ico-performance"/></svg> Startup &amp; Persistence Impact</div></div>
-          <div class="hub-card-desc">Inspect Startup registry entries, scheduled tasks, and background services delaying boot.</div>
-        </div>
-        <div class="hub-card">
-          <div class="hub-card-head"><div class="hub-card-title"><svg viewBox="0 0 24 24" width="20" height="20" style="margin-right:6px"><use href="#cmm-ico-performance"/></svg> Maintenance Quick-Fixes</div></div>
-          <div class="hub-card-desc">Copy-paste PowerShell recipes for DNS flush, DISM component store cleanup, and SSD TRIM.</div>
-        </div>
-      </div>
-    </div>`;
-  }
-  if(name==='applications'){
-    return `<div style="margin-top:20px" class="zoom-stage">
-      <div class="hub-hero">
-        <div class="hub-orb" style="background:linear-gradient(135deg,#ec4899,#7bc8d7)"><svg viewBox="0 0 24 24" width="34" height="34"><use href="#cmm-ico-applications"/></svg></div>
-        <div>
-          <h2>Installed Applications &amp; Leftovers</h2>
-          <p>Track installed software footprints, quiet uninstall commands, and orphaned AppData leftover folders.</p>
-        </div>
-      </div>
-      <div class="hub-card-grid">
-        <div class="hub-card">
-          <div class="hub-card-head"><div class="hub-card-title"><svg viewBox="0 0 24 24" width="20" height="20" style="margin-right:6px"><use href="#cmm-ico-applications"/></svg> Installed App Footprints</div></div>
-          <div class="hub-card-desc">Detect installed applications from 64-bit and 32-bit registry, correlating files and background services.</div>
-        </div>
-        <div class="hub-card">
-          <div class="hub-card-head"><div class="hub-card-title"><svg viewBox="0 0 24 24" width="20" height="20" style="margin-right:6px"><use href="#cmm-ico-applications"/></svg> Orphaned AppData Leftovers</div></div>
-          <div class="hub-card-desc">Discover remnant directories in %LocalAppData% and %AppData% left behind after uninstalls.</div>
-        </div>
-        <div class="hub-card">
-          <div class="hub-card-head"><div class="hub-card-title"><svg viewBox="0 0 24 24" width="20" height="20" style="margin-right:6px"><use href="#cmm-ico-applications"/></svg> Silent Uninstaller Audit</div></div>
-          <div class="hub-card-desc">Inspect QuietUninstallString and standard uninstaller commands with copyable command line recipes.</div>
-        </div>
-      </div>
-    </div>`;
-  }
-  if(name==='clutter'){
-    return `<div style="margin-top:20px" class="zoom-stage">
-      <div class="hub-hero">
-        <div class="hub-orb" style="background:linear-gradient(135deg,#75c6d7,#60bed1)"><svg viewBox="0 0 24 24" width="34" height="34"><use href="#cmm-ico-clutter"/></svg></div>
-        <div>
-          <h2>Space Lens &amp; Clutter Inspector</h2>
-          <p>Visual storage hierarchy, exact byte duplicates, and large/old files breakdown.</p>
-        </div>
-      </div>
-      <div class="hub-card-grid">
-        <div class="hub-card">
-          <div class="hub-card-head"><div class="hub-card-title"><svg viewBox="0 0 24 24" width="20" height="20" style="margin-right:6px"><use href="#cmm-ico-clutter"/></svg> Space Lens Hierarchy</div></div>
-          <div class="hub-card-desc">Interactive proportional disk visualization highlighting top space consumers.</div>
-        </div>
-        <div class="hub-card">
-          <div class="hub-card-head"><div class="hub-card-title"><svg viewBox="0 0 24 24" width="20" height="20" style="margin-right:6px"><use href="#cmm-ico-clutter"/></svg> Exact Duplicate Files</div></div>
-          <div class="hub-card-desc">SHA-256 duplicate content identification to eliminate wasted duplicate storage.</div>
-        </div>
-        <div class="hub-card">
-          <div class="hub-card-head"><div class="hub-card-title"><svg viewBox="0 0 24 24" width="20" height="20" style="margin-right:6px"><use href="#cmm-ico-clutter"/></svg> Large &amp; Old Files</div></div>
-          <div class="hub-card-desc">Filter archives, ISOs, virtual disks, and forgotten files older than 6 months or 1 year.</div>
-        </div>
-      </div>
-    </div>`;
-  }
-  if(name==='reports'){
-    return `<div style="margin-top:20px" class="zoom-stage">
-      <div class="hub-hero">
-        <div class="hub-orb" style="background:linear-gradient(135deg,#06b6d4,#7bc8d7)"><svg viewBox="0 0 24 24" width="34" height="34"><use href="#cmm-ico-reports"/></svg></div>
-        <div>
-          <h2>System Care Reports &amp; Evidence</h2>
-          <p>Review comprehensive audit findings, export forensic Markdown Action Plans, inspect depth ledgers, and compare reports over time.</p>
-        </div>
-      </div>
-      <div class="panel" style="margin-top:20px;padding:24px;text-align:center">
-        <p style="font-size:15px;margin:0 0 12px 0">Run a scan from <b>Smart Audit</b> or import a previously exported ReconSpace report to generate actionable reports.</p>
-        <div style="display:flex;justify-content:center;gap:12px;flex-wrap:wrap">
-          <button type="button" class="primary" onclick="navigatePage('home')">✦ Run Smart Audit</button>
-          <label class="button secondary" style="cursor:pointer;margin:0;padding:6px 14px;border-radius:8px;display:inline-flex;align-items:center">
-            📂 Load Saved Report (.json)
-            <input type="file" accept=".json,application/json" style="display:none" onchange="handleReportImport(event)">
-          </label>
-        </div>
-      </div>
-    </div>`;
-  }
   return '';
 }
 
@@ -1160,14 +1053,15 @@ function applyPage(name,updateHistory=true){
   $('#scopeSummary').textContent=$('#root').value+' · '+$('#profile').value+' audit';
   const intro=$('#moduleIntro');
   intro.classList.toggle('hidden',name==='home'||name==='settings');
-  intro.innerHTML=`<section class="module-banner"><span class="module-symbol">${careArtwork(name==='benchmark'?'protection':name)}</span><div><h2>${page.title}</h2><p>${page.description}</p></div><button type="button" class="secondary" onclick="navigatePage('settings')">Configure scan</button></section>${name==='benchmark'?getBenchmarkDashboardHtml():(name==='optimizer'?getOptimizerDashboardHtml():(!REPORT?(name==='ai'?getPreScanHub(name):moduleWelcome(name)):''))}`;
-  $('#summary').classList.toggle('hidden',!REPORT||name==='settings'||name==='home'||name==='benchmark'||name==='optimizer');
+  intro.innerHTML=`<section class="module-banner"><span class="module-symbol">${careArtwork({benchmark:'protection',optimizer:'performance',quick:'cleanup',manage:'applications'}[name]||name)}</span><div><h2>${page.title}</h2><p>${page.description}</p></div>${['quick','manage','optimizer','benchmark'].includes(name)?'':`<button type="button" class="secondary" onclick="navigatePage('settings')">Configure scan</button>`}</section>${name==='quick'?QuickClean.html():name==='manage'?AppsStartup.html():name==='benchmark'?getBenchmarkDashboardHtml():(name==='optimizer'?getOptimizerDashboardHtml():(!REPORT?(name==='ai'?getPreScanHub(name):moduleWelcome(name)):''))}`;
+  $('#summary').classList.toggle('hidden',!REPORT||name==='settings'||name==='home'||name==='benchmark'||name==='optimizer'||name==='quick'||name==='manage');
   $$('.tab').forEach(el=>el.classList.toggle('hidden',!page.views.includes(el.dataset.view)));
   const guided=CareFlow.enterPage(name);
   if(REPORT&&page.views.length&&name!=='home'&&!guided)switchTab(page.views[0],false);
   if(name==='settings')$('.advanced').open=true;
   else if(name==='home')$('.advanced').open=false;
-  if(name==='performance') setTimeout(() => loadDebloatTweaks(true), 50);
+  if(name==='quick') QuickClean.init();
+  if(name==='manage') AppsStartup.init();
   if(name==='benchmark') setTimeout(() => { if (window.BenchmarkUI) window.BenchmarkUI.init(); }, 30);
   if(name==='optimizer') setTimeout(() => { if (window.OptimizerUI) window.OptimizerUI.init(); }, 30);
   if(updateHistory&&location.hash!=='#'+name)history.pushState(null,'','#'+name);
@@ -1530,7 +1424,7 @@ function overview(){
   let orphCount=orphColl&&orphColl.ok&&Array.isArray(orphColl.data)?orphColl.data.length:0;
   let appMetric=appCount?`${appCount} apps`+(orphCount?` · ${orphCount} leftovers`:''):'Audited';
 
-  let dupBytes=(REPORT.duplicates||[]).reduce((a,c)=>a+(c.waste_bytes||0),0);
+  let dupBytes=(REPORT.duplicates||[]).reduce((a,c)=>a+(c.reclaimable_bytes||0),0);
   let largeFilesCount=(REPORT.top_files||[]).filter(x=>(x.size_bytes||0)>=500*1024*1024).length;
   let clutterMetric=dupBytes>0?`${bytes(dupBytes)} duplicate waste`:(largeFilesCount?`${largeFilesCount} large files`:'Space Lens mapped');
   let aiMetric=AI_RESULT ? `Score: ${AI_RESULT.overall_score}/100` : 'Ready to analyze';
@@ -2706,6 +2600,7 @@ function applicationsHub(){
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
         <h3 style="margin:0;font-size:16px;font-weight:750">Installed Software &amp; Uninstall Commands</h3>
         <div style="display:flex;gap:8px">
+          <button type="button" class="secondary" style="font-size:11px" onclick="navigatePage('manage')">Uninstall apps</button>
           <button type="button" class="secondary" style="font-size:11px" onclick="switchTab('ownership')">Application Footprints</button>
           <button type="button" class="secondary" style="font-size:11px" onclick="switchTab('apps')">Full Applications View</button>
         </div>
@@ -2762,7 +2657,7 @@ function applicationsHub(){
 function clutterHub(){
   let s = REPORT.stats || {};
   let dups = REPORT.duplicates || [];
-  let dupBytes = dups.reduce((a, d) => a + (d.wasted_bytes || 0), 0);
+  let dupBytes = dups.reduce((a, d) => a + (d.reclaimable_bytes || 0), 0);
   let files = REPORT.top_files || [];
   let dirs = (REPORT.top_directories || []).filter(x => x.path !== s.root).slice(0, 12);
   let maxDirSize = Math.max(...dirs.map(x => x.size_bytes || 0), 1);
@@ -2859,6 +2754,11 @@ const CLI_LIST = ['antigravity', 'ags', 'codex', 'gemini_cli', 'claude_cli', 'cu
 let DETECTED_CLIS = [];
 
 function onAIProviderChange(val){
+  if((localStorage.getItem('rs_ai_provider') || val) !== val){
+    // A key, model or address belongs to one provider; never send it to another.
+    ['ApiKey', 'Model', 'Endpoint'].forEach(field => ['#ai' + field + 'Input', '#ai' + field + 'InputPre'].forEach(id => { if($(id)) $(id).value = ''; }));
+    ['rs_ai_key', 'rs_ai_model', 'rs_ai_endpoint'].forEach(key => localStorage.removeItem(key));
+  }
   localStorage.setItem('rs_ai_provider', val);
   const isCli = CLI_LIST.includes(val);
   ['#aiKeyBox', '#aiKeyBoxPre'].forEach(id=>{
@@ -2884,14 +2784,14 @@ function onAIProviderChange(val){
   ['#aiModelInput', '#aiModelInputPre'].forEach(id=>{
     let modelInput = $(id);
     if(modelInput && !modelInput.value){
-      if(val === 'openai') modelInput.placeholder = 'gpt-4o';
-      else if(val === 'anthropic') modelInput.placeholder = 'claude-3-5-sonnet-20241022';
-      else if(val === 'gemini') modelInput.placeholder = 'gemini-1.5-flash';
+      if(val === 'openai') modelInput.placeholder = 'gpt-6-luna';
+      else if(val === 'anthropic') modelInput.placeholder = 'claude-opus-5-5';
+      else if(val === 'gemini') modelInput.placeholder = 'gemini-flash-latest';
       else if(val === 'ollama') modelInput.placeholder = 'llama3:latest';
-      else if(val === 'codex') modelInput.placeholder = 'default (or gpt-4o / o3-mini)';
+      else if(val === 'codex') modelInput.placeholder = 'default for Codex';
       else if(val === 'antigravity' || val === 'ags') modelInput.placeholder = 'default (Antigravity session)';
-      else if(val === 'gemini_cli') modelInput.placeholder = 'default (gemini-1.5-flash)';
-      else if(val === 'claude_cli') modelInput.placeholder = 'default (claude-3-5-sonnet)';
+      else if(val === 'gemini_cli') modelInput.placeholder = 'default for Gemini CLI';
+      else if(val === 'claude_cli') modelInput.placeholder = 'default for Claude Code';
       else if(val === 'custom_cli') modelInput.placeholder = 'default for CLI';
     }
   });
@@ -3339,6 +3239,7 @@ function render(){
 
   $('#view').innerHTML=h;
   if(v==='clutter_hub')bindSpaceLens();
+  if(v==='performance_hub')loadDebloatTweaks();
   $$('#view .hub-orb').forEach(el=>{el.innerHTML=cmmIcon(currentPage==='cleanup'?'clean':currentPage,48);});
 
   if(v==='plan'){
@@ -3406,10 +3307,12 @@ async function poll(){
       headline='Audit Queued';
       detail='Preparing environment and checking root permissions…';
     }else if(phase==='filesystem'){
+      $('#slowDiskHint').classList.toggle('hidden',!p.slow_disk);
       headline=`Scanning Filesystem (${Number(p.files_seen||0).toLocaleString()} files traversed)`;
       detail=p.path||'Traversing directory tree…';
       text+=` — ${Number(p.files_seen).toLocaleString()} files, ${bytes(p.bytes_seen||0)} traversed — ${p.path||''}`;
     }else if(phase==='filesystem_done'){
+      $('#slowDiskHint').classList.add('hidden');
       headline='Filesystem Traversal Complete';
       detail=`Discovered ${Number(p.files_seen||0).toLocaleString()} files (${bytes(p.bytes_seen||0)})`;
     }else if(phase==='duplicates'||phase==='duplicate_hashing'){
@@ -3756,10 +3659,11 @@ async function loadDebloatTweaks(force = false){
   if(!container && !force) return;
   try {
     const res = await fetch('/api/debloat/list', {
-      headers: {'X-Session-Token': SESSION_TOKEN}
+      headers: {'X-ReconSpace-Token': token}
     });
     const data = await res.json();
-    if(data.ok && Array.isArray(data.tweaks)){
+    if(!data.ok) throw new Error(data.error || 'Request failed');
+    if(Array.isArray(data.tweaks)){
       DEBLOAT_TWEAKS = data.tweaks;
       renderDebloatCards();
     }
@@ -3809,7 +3713,7 @@ async function toggleDebloat(tweakId, enable){
   try {
     const res = await fetch('/api/debloat/toggle', {
       method: 'POST',
-      headers: {'Content-Type': 'application/json', 'X-Session-Token': SESSION_TOKEN},
+      headers: {'Content-Type': 'application/json', 'X-ReconSpace-Token': token},
       body: JSON.stringify({id: tweakId, enable: enable})
     });
     const data = await res.json();
@@ -3830,7 +3734,7 @@ async function viewTweakRecipe(tweakId, enable){
   try {
     const res = await fetch('/api/debloat/recipe', {
       method: 'POST',
-      headers: {'Content-Type': 'application/json', 'X-Session-Token': SESSION_TOKEN},
+      headers: {'Content-Type': 'application/json', 'X-ReconSpace-Token': token},
       body: JSON.stringify({id: tweakId, enable: enable})
     });
     const data = await res.json();
@@ -3848,7 +3752,7 @@ async function runMaintenanceTask(task){
   try {
     const res = await fetch('/api/maintenance/run', {
       method: 'POST',
-      headers: {'Content-Type': 'application/json', 'X-Session-Token': SESSION_TOKEN},
+      headers: {'Content-Type': 'application/json', 'X-ReconSpace-Token': token},
       body: JSON.stringify({task: task})
     });
     const data = await res.json();
@@ -3907,7 +3811,13 @@ poll();
 loadDetectedCLIs();
 </script>
 </body>
-</html>'''.replace("__PROFILES__", profiles).replace("__VERSION__", __version__).replace("__CARE_CSS__", "\n".join(files("reconspace").joinpath("assets", name).read_text(encoding="utf-8") for name in ("care.css", "experience.css", "care-flow.css", "benchmark.css", "optimizer.css"))).replace("__CARE_MOTION__", files("reconspace").joinpath("assets/care-motion.js").read_text(encoding="utf-8")).replace("__SPACE_LENS__", files("reconspace").joinpath("assets/space-lens.js").read_text(encoding="utf-8")).replace("__CARE_FLOW__", files("reconspace").joinpath("assets/care-flow.js").read_text(encoding="utf-8")).replace("__BENCHMARK_JS__", files("reconspace").joinpath("assets/benchmark.js").read_text(encoding="utf-8")).replace("__OPTIMIZER_JS__", files("reconspace").joinpath("assets/optimizer.js").read_text(encoding="utf-8"))
+</html>'''.replace("__PROFILES__", profiles).replace("__VERSION__", __version__).replace("__CARE_CSS__", "\n".join(files("reconspace").joinpath("assets", name).read_text(encoding="utf-8") for name in ("care.css", "experience.css", "care-flow.css", "benchmark.css", "optimizer.css", "quick-clean.css"))).replace("__CARE_MOTION__", files("reconspace").joinpath("assets/care-motion.js").read_text(encoding="utf-8")).replace("__SPACE_LENS__", files("reconspace").joinpath("assets/space-lens.js").read_text(encoding="utf-8")).replace("__CARE_FLOW__", files("reconspace").joinpath("assets/care-flow.js").read_text(encoding="utf-8")).replace("__BENCHMARK_JS__", files("reconspace").joinpath("assets/benchmark.js").read_text(encoding="utf-8")).replace("__OPTIMIZER_JS__", files("reconspace").joinpath("assets/optimizer.js").read_text(encoding="utf-8")).replace("__QUICK_CLEAN_JS__", "\n".join(files("reconspace").joinpath("assets", name).read_text(encoding="utf-8") for name in ("quick-clean.js", "apps-startup.js")))
+
+
+@lru_cache(maxsize=1)
+def _page() -> bytes:
+    """The dashboard never changes while the app runs, so build it once."""
+    return _html().encode("utf-8")
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -3916,11 +3826,44 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt: str, *args) -> None:
         return
 
+    def _host_ok(self) -> bool:
+        """Refuse other host names, so a website cannot point its own domain at this server."""
+        host = self.headers.get("Host", "")
+        name = host[1:].partition("]")[0] if host.startswith("[") else host.partition(":")[0]
+        return not host or name.lower() in LOCAL_HOSTS
+
+    def _body(self, limit: int = 4 * 1024 * 1024) -> dict:
+        """Read a JSON object. Raises ValueError with a message that is safe to show."""
+        length = int(self.headers.get("Content-Length", "0"))
+        if length < 0 or length > limit:
+            raise ValueError("request body too large")
+        body = json.loads(self.rfile.read(length) or b"{}", parse_constant=_reject_json_constant) if length else {}
+        if not isinstance(body, dict):
+            raise ValueError("request body must be a JSON object")
+        return body
+
+    def _change(self, action) -> None:
+        """Run one action that changes the PC and send its JSON result."""
+        if not CHANGE_LOCK.acquire(blocking=False):
+            self._send_json({"ok": False, "success": False, "error": "Another change is still running. Wait for it to finish."}, 409)
+            return
+        try:
+            result = action()
+        except (ValueError, TypeError) as exc:
+            self._send_json({"ok": False, "success": False, "error": f"invalid request: {exc}"}, 400)
+        except Exception as exc:
+            self._send_json({"ok": False, "success": False, "error": f"{type(exc).__name__}: {exc}"}, 500)
+        else:
+            failed = result.get("ok") is False or result.get("success") is False
+            self._send_json(result, 400 if failed else 200)
+        finally:
+            CHANGE_LOCK.release()
+
     def _token_ok(self) -> bool:
         parsed = urlparse(self.path)
         qs = parse_qs(parsed.query)
         provided = qs.get("token", [""])[0] or self.headers.get("X-ReconSpace-Token", "")
-        return secrets.compare_digest(provided, TOKEN)
+        return secrets.compare_digest(provided.encode("utf-8"), TOKEN.encode("utf-8"))
 
     def _headers(self, content_type: str, length: int) -> None:
         self.send_header("Content-Type", content_type)
@@ -3949,6 +3892,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:
         parsed = urlparse(self.path)
+        if not self._host_ok():
+            self._send_json({"error": "unexpected host name"}, 403)
+            return
         if parsed.path in {f"/assets/care-{name}.png" for name in ("desktop", "storage", "protection", "performance", "applications", "clutter")}:
             payload = files("reconspace").joinpath("assets", parsed.path.rsplit("/", 1)[-1]).read_bytes()
             self.send_response(200)
@@ -3957,7 +3903,7 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(payload)
             return
         if parsed.path == "/":
-            payload = _html().encode("utf-8")
+            payload = _page()
             self.send_response(200)
             self._headers("text/html; charset=utf-8", len(payload))
             self.end_headers()
@@ -3995,21 +3941,21 @@ class Handler(BaseHTTPRequestHandler):
         if parsed.path == "/api/maintenance/status":
             self._send_json({"ok": True, "status": get_all_maintenance_status()})
             return
-        if parsed.path == "/api/action/leftovers":
-            try:
-                from .ownership import find_orphaned_application_leftovers
-                apps = []
-                dir_sizes = {}
-                with STATE.lock:
-                    if STATE.report:
-                        apps = STATE.report.get("applications", [])
-                        dir_sizes = STATE.report.get("directory_sizes", {})
-                leftovers = find_orphaned_application_leftovers(apps, dir_sizes)
-                self._send_json({"ok": True, "leftovers": leftovers})
-                return
-            except Exception as exc:
-                self._send_json({"ok": False, "error": str(exc)}, 500)
-                return
+        if parsed.path == "/api/quick-clean":
+            self._send_json(quickclean.scan_progress(parse_qs(parsed.query).get("job", [""])[0]))
+            return
+        if parsed.path == "/api/startup":
+            self._send_json({"ok": True, "items": startup.public(startup.list_startup())})
+            return
+        if parsed.path == "/api/apps":
+            self._send_json({"ok": True, "items": apps.public(apps.list_apps())})
+            return
+        if parsed.path == "/api/history":
+            self._send_json(history.summary())
+            return
+        if parsed.path == "/api/recycle-bin":
+            self._send_json({"ok": True, "recycle_bin": query_recycle_bin(), "drives": quickclean.drive_space()})
+            return
         if parsed.path == "/api/benchmark/profiles":
             self._send_json({"ok": True, "profiles": get_catalog_manifests()})
             return
@@ -4061,11 +4007,9 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json({"ok": True, "ledgers": ledgers})
             return
         if parsed.path == "/api/actions/export-intune":
-            import tempfile, time
-            ts = int(time.time())
-            tmp_zip = Path(tempfile.gettempdir()) / f"ReconSpace-Intune-Remediation-{ts}.zip"
-            export_fleet_intune(tmp_zip)
-            payload = tmp_zip.read_bytes()
+            buffer = io.BytesIO()
+            export_fleet_intune(buffer)
+            payload = buffer.getvalue()
             self.send_response(200)
             self._headers("application/zip", len(payload))
             self.send_header("Content-Disposition", 'attachment; filename="ReconSpace-Intune-Remediation.zip"')
@@ -4077,6 +4021,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         parsed = urlparse(self.path)
+        if not self._host_ok():
+            self._send_json({"error": "unexpected host name"}, 403)
+            return
         if not self._token_ok():
             self._send_json({"error": "invalid local session token"}, 403)
             return
@@ -4150,17 +4097,17 @@ class Handler(BaseHTTPRequestHandler):
                 return
 
         if parsed.path == "/api/debloat/toggle":
-            try:
-                length = int(self.headers.get("Content-Length", "0"))
-                body = json.loads(self.rfile.read(length) or b"{}", parse_constant=_reject_json_constant) if length > 0 else {}
-                tweak_id = str(body.get("id") or "")
-                enable = bool(body.get("enable", True))
-                ok, msg = apply_debloat_tweak(tweak_id, enable)
-                self._send_json({"ok": ok, "message": msg, "tweak": get_tweak_status(tweak_id)})
-                return
-            except Exception as exc:
-                self._send_json({"ok": False, "error": str(exc)}, 500)
-                return
+            def toggle() -> dict:
+                body = self._body()
+                tweak_id, enable = str(body.get("id") or ""), body.get("enable", True)
+                if not isinstance(enable, bool):
+                    raise ValueError("enable must be true or false")
+                ok, message = apply_debloat_tweak(tweak_id, enable)
+                if ok:
+                    history.record("setting", message)
+                return {"ok": ok, "message": message, "tweak": get_tweak_status(tweak_id)}
+            self._change(toggle)
+            return
 
         if parsed.path == "/api/debloat/recipe":
             try:
@@ -4175,144 +4122,137 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_json({"ok": False, "error": str(exc)}, 500)
                 return
 
-        if parsed.path == "/api/maintenance/run":
+        if parsed.path in {"/api/maintenance/run", "/api/action/maintenance"}:
             try:
-                length = int(self.headers.get("Content-Length", "0"))
-                body = json.loads(self.rfile.read(length) or b"{}", parse_constant=_reject_json_constant) if length > 0 else {}
-                task = str(body.get("task") or "")
+                body = self._body()
+                task = str(body.get("task") or body.get("task_id") or "")
                 if task == "purge_ram":
-                    ok, freed, msg = purge_standby_ram()
-                    self._send_json({"ok": ok, "freed_bytes": freed, "message": msg, "ram": get_ram_info()})
-                    return
-                elif task == "flush_dns":
-                    ok, msg = flush_dns()
-                    self._send_json({"ok": ok, "message": msg})
-                    return
-                elif task == "restart_search":
-                    ok, msg = restart_search_indexer()
-                    self._send_json({"ok": ok, "message": msg})
-                    return
+                    ok, freed, message = purge_standby_ram()
+                    result = {"ok": ok, "freed_bytes": freed, "message": message, "ram": get_ram_info()}
                 else:
-                    self._send_json({"ok": False, "error": f"Unknown maintenance task: {task}"}, 400)
-                    return
-            except Exception as exc:
-                self._send_json({"ok": False, "error": str(exc)}, 500)
+                    ok, message = run_maintenance_task(task)
+                    result = {"ok": ok, "message": message, "task_id": task}
+                    if not ok:
+                        result["error"] = message
+            except (ValueError, TypeError) as exc:
+                self._send_json({"ok": False, "error": f"invalid request: {exc}"}, 400)
                 return
+            except Exception as exc:
+                self._send_json({"ok": False, "error": f"{type(exc).__name__}: {exc}"}, 500)
+                return
+            self._send_json(result, 400 if str(result.get("error", "")).startswith("Unknown maintenance task") else 200)
+            return
 
         if parsed.path == EXECUTE_CLEANUP_ROUTE:
-            try:
-                length = int(self.headers.get("Content-Length", "0"))
-                if length <= 0 or length > 10 * 1024 * 1024:
-                    self._send_text("Invalid request body size", 400)
-                    return
-                body = json.loads(self.rfile.read(length) or b"{}", parse_constant=_reject_json_constant)
-                if not isinstance(body, dict):
-                    self._send_text("Request body must be a JSON object", 400)
-                    return
-
+            def recycle_selected() -> dict:
+                body = self._body(10 * 1024 * 1024)
                 paths = body.get("paths")
                 if not isinstance(paths, list):
-                    self._send_json({"ok": False, "error": "paths must be a list"}, 400)
-                    return
+                    raise ValueError("paths must be a list")
+                if body.get("confirm") is not True:
+                    return {"ok": False, "error": "Explicit user confirmation required"}
+                with STATE.lock:
+                    groups = list((STATE.report or {}).get("duplicates") or [])
+                # An imported report lives only in the browser, so it sends its own groups along.
+                groups += [g for g in body.get("duplicates") or [] if isinstance(g, dict)]
+                text = [path for path in paths if isinstance(path, str) and path.strip()]
+                allowed, held = protect_last_copies(text, groups)
+                result = execute_action_pipeline(allowed, dry_run=False, confirm=True)
+                done = [a for a in result["actions"] if a["status"] == "SUCCESS_RECYCLED"]
+                rejected = [{"path": a["path"], "reason": a["detail"]} for a in result["actions"] if a["status"] != "SUCCESS_RECYCLED"]
+                rejected += held + [{"path": str(path or ""), "reason": "Invalid or empty path"} for path in paths if path not in text]
+                recycled = [a["path"] for a in done]
+                if done:
+                    history.record("clean", f"{len(done)} reviewed item{'' if len(done) == 1 else 's'}", moved_bytes=result["total_freed_bytes"])
+                with STATE.lock:
+                    if STATE.report:
+                        _forget_recycled(STATE.report, {os.path.normcase(path) for path in recycled})
+                return {
+                    "ok": True, "recycled_count": len(done), "rejected_count": len(rejected), "freed_bytes": result["total_freed_bytes"],
+                    "recycled_paths": recycled, "rejected_items": rejected, "recycle_bin": query_recycle_bin(),
+                }
+            self._change(recycle_selected)
+            return
 
-                confirm = body.get("confirm")
-                if not isinstance(confirm, bool) or not confirm:
-                    self._send_json({"ok": False, "error": "Explicit user confirmation required"}, 400)
-                    return
-
-                from .runner import is_system_protected_path, safe_recycle_path
-
-                recycled: list[str] = []
-                rejected: list[dict[str, str]] = []
-                freed_bytes = 0
-
-                for p in paths:
-                    if not isinstance(p, str) or not p.strip():
-                        rejected.append({"path": str(p) if p is not None else "", "reason": "Invalid or empty path"})
-                        continue
-                    clean_path = os.path.abspath(p.strip())
-                    if not os.path.exists(clean_path):
-                        rejected.append({"path": p, "reason": "Path does not exist"})
-                        continue
-                    if is_system_protected_path(clean_path):
-                        rejected.append({"path": p, "reason": "Path is protected by system safety invariants"})
-                        continue
-
-                    # Calculate size before recycling (handle both file and directory recursively)
-                    size = 0
-                    try:
-                        if os.path.isfile(clean_path) or os.path.islink(clean_path):
-                            size = os.path.getsize(clean_path)
-                        elif os.path.isdir(clean_path):
-                            for root_dir, _, filenames in os.walk(clean_path):
-                                for fn in filenames:
-                                    try:
-                                        fp = os.path.join(root_dir, fn)
-                                        if not os.path.islink(fp):
-                                            size += os.path.getsize(fp)
-                                    except OSError:
-                                        pass
-                    except OSError:
-                        size = 0
-
-                    ok, msg = safe_recycle_path(clean_path)
-                    if ok:
-                        recycled.append(clean_path)
-                        freed_bytes += size
-                    else:
-                        rejected.append({"path": clean_path, "reason": msg})
-
-                self._send_json({
-                    "ok": True,
-                    "recycled_count": len(recycled),
-                    "rejected_count": len(rejected),
-                    "freed_bytes": freed_bytes,
-                    "recycled_paths": recycled,
-                    "rejected_items": rejected,
-                })
-                return
-            except Exception as exc:
-                self._send_json({"ok": False, "error": str(exc)}, 500)
-                return
-
-        if parsed.path == "/api/action/apply" or parsed.path.rstrip("/") == "/api/action/" + "execute":
-            try:
-                length = int(self.headers.get("Content-Length", "0"))
-                body = json.loads(self.rfile.read(length) or b"{}", parse_constant=_reject_json_constant) if length > 0 else {}
+        if parsed.path in {"/api/action/apply", "/api/action/execute"}:
+            def pipeline() -> dict:
+                body = self._body(10 * 1024 * 1024)
                 paths = body.get("paths", [])
-                dry_run = bool(body.get("dry_run", True))
-                confirm = bool(body.get("confirm", False))
+                if not isinstance(paths, list):
+                    raise ValueError("paths must be a list")
+                return {"ok": True, "result": execute_action_pipeline(
+                    paths, dry_run=body.get("dry_run", True) is not False, confirm=body.get("confirm") is True,
+                )}
+            self._change(pipeline)
+            return
 
-                from .runner import execute_action_pipeline
-                res = execute_action_pipeline(paths=paths, dry_run=dry_run, confirm=confirm)
-                self._send_json({"ok": True, "result": res})
-                return
-            except Exception as exc:
-                self._send_json({"ok": False, "error": str(exc)}, 500)
-                return
+        if parsed.path == "/api/quick-clean/run":
+            def quick() -> dict:
+                body = self._body()
+                ids = body.get("ids")
+                if not isinstance(ids, list) or not all(isinstance(i, str) for i in ids):
+                    raise ValueError("ids must be a list of item IDs")
+                return quickclean.clean(ids, confirm=body.get("confirm") is True)
+            self._change(quick)
+            return
 
-        if parsed.path == "/api/action/maintenance":
-            try:
-                length = int(self.headers.get("Content-Length", "0"))
-                body = json.loads(self.rfile.read(length) or b"{}", parse_constant=_reject_json_constant) if length > 0 else {}
-                task_id = body.get("task_id", "")
-                from .maintenance import run_maintenance_task
-                ok, msg = run_maintenance_task(task_id)
-                self._send_json({"ok": ok, "message": msg, "task_id": task_id})
-                return
-            except Exception as exc:
-                self._send_json({"ok": False, "error": str(exc)}, 500)
-                return
+        if parsed.path == "/api/startup/toggle":
+            def switch() -> dict:
+                body = self._body()
+                if not isinstance(body.get("enabled"), bool):
+                    raise ValueError("enabled must be true or false")
+                result = startup.set_startup(str(body.get("id") or ""), body["enabled"])
+                if result["ok"]:
+                    history.record("startup", f"{result['name']}: start with Windows {'on' if result['enabled'] else 'off'}")
+                return result
+            self._change(switch)
+            return
+
+        if parsed.path == "/api/apps/uninstall":
+            def remove_app() -> dict:
+                body = self._body()
+                result = apps.uninstall(str(body.get("id") or ""), confirm=body.get("confirm") is True)
+                if result["ok"]:
+                    history.record("uninstall", f"{result['name']}: {'uninstalled' if result['finished'] else 'uninstaller opened'}")
+                return result
+            self._change(remove_app)
+            return
+
+        if parsed.path == "/api/apps/leftovers":
+            def look() -> dict:
+                return apps.leftovers(str(self._body().get("id") or ""))
+            self._change(look)
+            return
+
+        if parsed.path == "/api/apps/leftovers/clean":
+            def remove_leftovers() -> dict:
+                body = self._body()
+                result = apps.clean_leftovers(str(body.get("id") or ""), confirm=body.get("confirm") is True)
+                if result["ok"]:
+                    history.record("clean", f"Leftovers of {result['name']}", moved_bytes=result["moved_bytes"])
+                return result
+            self._change(remove_leftovers)
+            return
+
+        if parsed.path == "/api/recycle-bin/empty":
+            def empty() -> dict:
+                ok, freed, message = empty_recycle_bin(confirm=self._body().get("confirm") is True)
+                return {"ok": ok, "freed_bytes": freed, "message": message, "recycle_bin": query_recycle_bin(), **({} if ok else {"error": message})}
+            self._change(empty)
+            return
 
         if parsed.path == "/api/action/open-recycle-bin":
             try:
-                import subprocess
-                subprocess.Popen(["explorer.exe", "shell:RecycleBinFolder"])
+                start_detached(["explorer.exe", "shell:RecycleBinFolder"])
                 self._send_json({"ok": True, "message": "Opened Windows Recycle Bin folder."})
-                return
-            except Exception as exc:
+            except OSError as exc:
                 self._send_json({"ok": False, "error": str(exc)}, 500)
-                return
+            return
+
+        if parsed.path == "/api/system/restart-admin":
+            ok, message = _restart_as_admin()
+            self._send_json({"ok": ok, "message": message, **({} if ok else {"error": message})}, 200 if ok else 400)
+            return
 
         if parsed.path == "/api/benchmark/scans":
             try:
@@ -4378,7 +4318,7 @@ class Handler(BaseHTTPRequestHandler):
         if "/api/benchmark/reports/" in parsed.path and parsed.path.endswith("/export"):
             try:
                 parts = parsed.path.strip("/").split("/")
-                report_id = parts[3]  # /api/benchmark/reports/{id}/export
+                report_id = parts[3]  # .../{id}/export
                 length = int(self.headers.get("Content-Length", "0"))
                 body = json.loads(self.rfile.read(length) or b"{}", parse_constant=_reject_json_constant) if length > 0 else {}
                 export_fmt = body.get("format", "json")
@@ -4391,89 +4331,7 @@ class Handler(BaseHTTPRequestHandler):
                     self._send_json({"error": "report not found"}, 404)
                     return
 
-                from .benchmark.models import (
-                    AssessmentResult,
-                    AssessmentStatus,
-                    BenchmarkReport,
-                    BenchmarkScore,
-                    CategoryScore,
-                    Provenance,
-                    SemanticState,
-                )
-
-                score_dict = rpt_data.get("scores", {})
-                cat_dict = {}
-                for ck, cv in score_dict.get("categories", {}).items():
-                    cat_dict[ck] = CategoryScore(**cv)
-
-                score_obj = BenchmarkScore(
-                    compliance_pct=score_dict.get("compliance_pct"),
-                    coverage_pct=score_dict.get("coverage_pct"),
-                    grade=score_dict.get("grade", "N/A"),
-                    provisional=score_dict.get("provisional", False),
-                    pass_weight=score_dict.get("pass_weight", 0),
-                    fail_weight=score_dict.get("fail_weight", 0),
-                    unresolved_weight=score_dict.get("unresolved_weight", 0),
-                    evaluated_weight=score_dict.get("evaluated_weight", 0),
-                    total_applicable_weight=score_dict.get("total_applicable_weight", 0),
-                    categories=cat_dict,
-                    counts=score_dict.get("counts", {}),
-                    critical_gap_count=score_dict.get("critical_gap_count", 0),
-                )
-
-                assessments = []
-                for a in rpt_data.get("assessments", []):
-                    sem_val = a.get("semantic_state")
-                    sem_enum = SemanticState(sem_val) if sem_val else None
-                    assessments.append(
-                        AssessmentResult(
-                            id=a["id"],
-                            rule_id=a["rule_id"],
-                            control_id=a.get("control_id", a["rule_id"]),
-                            requirement_id=a.get("requirement_id", a["rule_id"]),
-                            profile_id=a.get("profile_id", ""),
-                            title=a["title"],
-                            description=a.get("description", ""),
-                            category=a["category"],
-                            dimension=a.get("dimension", "security"),
-                            severity=a["severity"],
-                            weight=a["weight"],
-                            status=AssessmentStatus(a["status"]),
-                            provenance=Provenance(a["provenance"]),
-                            semantic_state=sem_enum,
-                            observed=a.get("observed"),
-                            expected=a.get("expected"),
-                            evidence_ids=a.get("evidence_ids", []),
-                            reason_code=a.get("reason_code", ""),
-                            reason_text=a.get("reason_text", ""),
-                            remediation_eligible=a.get("remediation_eligible", False),
-                            remediation=a.get("remediation"),
-                            references=a.get("references", []),
-                            requires_elevation=a.get("requires_elevation", False),
-                            timestamp=a.get("timestamp", ""),
-                        )
-                    )
-
-                rpt_obj = BenchmarkReport(
-                    schema_version=rpt_data.get("schema_version", "1.0.0"),
-                    engine_version=rpt_data.get("engine_version", "1.0.0"),
-                    catalog_hash=rpt_data.get("catalog_hash", ""),
-                    scoring_version=rpt_data.get("scoring_version", "1.0.0"),
-                    report_id=rpt_data.get("report_id", report_id),
-                    scan_id=rpt_data.get("scan_id", ""),
-                    created_at=rpt_data.get("created_at", ""),
-                    completed_at=rpt_data.get("completed_at"),
-                    duration_ms=rpt_data.get("duration_ms", 0.0),
-                    mode=rpt_data.get("mode", "effective"),
-                    status=rpt_data.get("status", "complete"),
-                    context=rpt_data.get("context", {}),
-                    profiles=rpt_data.get("profiles", []),
-                    scores=score_obj,
-                    assessments=assessments,
-                    evidence={},
-                    collector_diagnostics=rpt_data.get("collector_diagnostics", {}),
-                    limitations=rpt_data.get("limitations", []),
-                )
+                rpt_obj = report_from_dict(rpt_data)
 
                 if export_fmt == "csv":
                     content = export_findings_csv(rpt_obj, redact=redact)
@@ -4517,64 +4375,7 @@ class Handler(BaseHTTPRequestHandler):
                     self._send_json({"error": "report not found"}, 404)
                     return
 
-                from .benchmark.models import (
-                    AssessmentResult,
-                    AssessmentStatus,
-                    BenchmarkReport,
-                    BenchmarkScore,
-                    Provenance,
-                    SemanticState,
-                )
-                assessments = []
-                for a in rpt_data.get("assessments", []):
-                    sem_val = a.get("semantic_state")
-                    sem_enum = SemanticState(sem_val) if sem_val else None
-                    assessments.append(
-                        AssessmentResult(
-                            id=a["id"],
-                            rule_id=a["rule_id"],
-                            control_id=a.get("control_id", a["rule_id"]),
-                            requirement_id=a.get("requirement_id", a["rule_id"]),
-                            profile_id=a.get("profile_id", ""),
-                            title=a["title"],
-                            description=a.get("description", ""),
-                            category=a["category"],
-                            dimension=a.get("dimension", "security"),
-                            severity=a["severity"],
-                            weight=a["weight"],
-                            status=AssessmentStatus(a["status"]),
-                            provenance=Provenance(a["provenance"]),
-                            semantic_state=sem_enum,
-                            observed=a.get("observed"),
-                            expected=a.get("expected"),
-                            evidence_ids=a.get("evidence_ids", []),
-                            reason_code=a.get("reason_code", ""),
-                            reason_text=a.get("reason_text", ""),
-                            remediation_eligible=a.get("remediation_eligible", False),
-                            remediation=a.get("remediation"),
-                            references=a.get("references", []),
-                            requires_elevation=a.get("requires_elevation", False),
-                            timestamp=a.get("timestamp", ""),
-                        )
-                    )
-                rpt_obj = BenchmarkReport(
-                    schema_version="1.0.0",
-                    engine_version="1.0.0",
-                    catalog_hash="",
-                    scoring_version="1.0.0",
-                    report_id=rpt_data.get("report_id", "rpt"),
-                    scan_id=rpt_data.get("scan_id", ""),
-                    created_at="",
-                    completed_at=None,
-                    duration_ms=0.0,
-                    mode="effective",
-                    status="complete",
-                    context={},
-                    profiles=[],
-                    scores=BenchmarkScore(None, None, "N/A", False, 0, 0, 0, 0, 0),
-                    assessments=assessments,
-                    evidence={},
-                )
+                rpt_obj = report_from_dict(rpt_data)
                 plan = build_remediation_plan(rpt_obj, selected_assessment_ids=selected_ids)
                 plan_dict = plan.to_dict()
                 with BENCHMARK_STATE.lock:
@@ -4586,41 +4387,32 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_json({"ok": False, "error": str(exc)}, 500)
                 return
 
-        if parsed.path == "/api/actions/apply" or parsed.path.rstrip("/") == "/api/actions/" + "execute":
-            try:
-                length = int(self.headers.get("Content-Length", "0"))
-                body = json.loads(self.rfile.read(length) or b"{}", parse_constant=_reject_json_constant) if length > 0 else {}
-                plan = body.get("plan") or build_action_plan()
-                dry_run = bool(body.get("dry_run", True))
-                confirm = bool(body.get("confirm", False))
-                approved_ids = body.get("approved_ids")
-                res = execute_action_plan(
-                    plan,
-                    dry_run=dry_run,
-                    confirm=confirm,
-                    approved_ids=approved_ids,
-                    create_restore_point=bool(body.get("create_restore_point", False)),
+        if parsed.path in {"/api/actions/apply", "/api/actions/execute"}:
+            def apply_plan() -> dict:
+                body = self._body()
+                ids = body.get("approved_ids")
+                if not isinstance(ids, list) or not all(isinstance(i, str) for i in ids):
+                    raise ValueError("approved_ids must be a list of item IDs")
+                result = execute_action_plan(
+                    body.get("plan") or build_action_plan(), dry_run=body.get("dry_run", True) is not False,
+                    confirm=body.get("confirm") is True, approved_ids=ids, create_restore_point=body.get("create_restore_point", True) is not False,
                 )
-                self._send_json(res, 200 if res.get("success") else 400)
-                return
-            except Exception as exc:
-                self._send_json({"ok": False, "error": str(exc)}, 500)
-                return
+                applied = sum(action["status"] == "SUCCESS" for action in result["actions"])
+                if applied and not result["dry_run"]:
+                    history.record("setting", f"Optimizer: {applied} change{'' if applied == 1 else 's'} applied")
+                return result
+            self._change(apply_plan)
+            return
 
         if parsed.path == "/api/actions/rollback":
-            try:
-                length = int(self.headers.get("Content-Length", "0"))
-                body = json.loads(self.rfile.read(length) or b"{}", parse_constant=_reject_json_constant) if length > 0 else {}
-                ledger_id = body.get("ledger_id")
-                if not ledger_id:
-                    self._send_json({"error": "missing ledger_id"}, 400)
-                    return
-                res = rollback_action_ledger(ledger_id)
-                self._send_json(res, 200 if res.get("success") else 400)
-                return
-            except Exception as exc:
-                self._send_json({"ok": False, "error": str(exc)}, 500)
-                return
+            def undo() -> dict:
+                result = rollback_action_ledger(str(self._body().get("ledger_id") or ""))
+                undone = result.get("total_rolled_back", 0)
+                if undone:
+                    history.record("setting", f"Optimizer: {undone} change{'' if undone == 1 else 's'} undone")
+                return result
+            self._change(undo)
+            return
 
         if parsed.path != "/api/scan":
             self._send_json({"error": "not found"}, 404)
@@ -4782,9 +4574,9 @@ def serve(host: str = "127.0.0.1", port: int = 8765, open_browser: bool = True) 
     actual_host, actual_port = server.server_address[:2]
     shown_host = "127.0.0.1" if actual_host in {"0.0.0.0", "::"} else actual_host
     url = f"http://{shown_host}:{actual_port}/?token={TOKEN}"
-    print("ReconSpace read-only UI:")
-    print(url)
-    print("No cleanup/removal endpoint exists. Reports persist only when you explicitly export them.")
+    print("ReconSpace is running at:")
+    print(url, flush=True)
+    print("Audits only read. Cleaning and optimizing happen only after you select items and confirm.")
     if open_browser:
         threading.Timer(0.35, lambda: webbrowser.open(url)).start()
     try:
@@ -4796,7 +4588,7 @@ def serve(host: str = "127.0.0.1", port: int = 8765, open_browser: bool = True) 
 
 
 def main() -> None:
-    p = argparse.ArgumentParser(description="ReconSpace local read-only audit UI")
+    p = argparse.ArgumentParser(description="ReconSpace local dashboard")
     p.add_argument("--port", type=int, default=8765)
     p.add_argument("--no-browser", action="store_true")
     args = p.parse_args()

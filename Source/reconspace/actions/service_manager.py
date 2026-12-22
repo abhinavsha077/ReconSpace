@@ -40,6 +40,10 @@ class ServiceStartupType(str, enum.Enum):
     UNKNOWN = "Unknown"
 
 
+# Higher means the service starts more readily.
+STARTUP_RANK = {"disabled": 0, "manual": 1, "delayedautomatic": 2, "automatic": 3}
+
+
 def get_service_startup(service_name: str) -> ServiceStartupType:
     """Read service startup type from registry (avoids PowerShell Get-Service delayed-auto limitation)."""
     if os.name != "nt":
@@ -86,7 +90,7 @@ def _set_service_startup_native(service_name: str, startup_type: str) -> tuple[b
         return False, f"Unknown startup type: {startup_type}"
 
     try:
-        res = subprocess.run(cmd, capture_output=True, text=True, timeout=15)
+        res = subprocess.run(cmd, capture_output=True, text=True, timeout=15, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         if res.returncode == 0:
             return True, "Service configured successfully"
         err_msg = res.stderr.strip() or res.stdout.strip()
@@ -123,6 +127,19 @@ def configure_service_startup(item: ActionPlanItem, dry_run: bool = False) -> Ac
             applied_state={"startup_type": desired},
             message=f"Service '{svc_name}' is already {desired}.",
             timestamp=time.time(),
+        )
+
+    if current == ServiceStartupType.UNKNOWN:
+        return ActionResult(
+            item_id=item.id, status=ActionStatus.SKIPPED_ALREADY_CONFIGURED, target=svc_name,
+            message=f"Service '{svc_name}' is not installed on this PC.", timestamp=time.time(),
+        )
+    if STARTUP_RANK.get(desired.lower(), 0) > STARTUP_RANK.get(current_str.lower(), 0):
+        # Example: Remote Registry is Disabled by default; "Manual" would switch it back on.
+        return ActionResult(
+            item_id=item.id, status=ActionStatus.SKIPPED_ALREADY_CONFIGURED, target=svc_name,
+            previous_state={"startup_type": current_str},
+            message=f"Service '{svc_name}' is already {current_str}, which starts less than {desired}.", timestamp=time.time(),
         )
 
     prev_state = {"startup_type": current_str}
@@ -248,7 +265,6 @@ class ServiceManagerEngine:
         # Services to set to Delayed-Auto (delay startup so login is fast)
         delayed_targets = [
             ("WSearch", "Windows Search Indexer"),
-            ("wuauserv", "Windows Update Service"),
         ]
         for name, desc in delayed_targets:
             items.append(ActionPlanItem(

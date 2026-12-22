@@ -48,8 +48,7 @@ class AIProviderConfig:
     api_key: str = ""
     model: str = ""
     endpoint: str = ""
-    temperature: float = 0.2
-    timeout_seconds: float = 60.0
+    timeout_seconds: float = 180.0  # current models think before they answer
     cli_command: str = ""  # Custom executable or path (e.g. "codex", "antigravity", "ags")
     cli_args: str = ""     # Additional command line flags or overrides
     fallback_to_heuristic: bool = True  # Automatically fall back to heuristic advisor if CLI/API fails
@@ -66,8 +65,7 @@ class AIProviderConfig:
         if p == "anthropic":
             return "https://api.anthropic.com/v1/messages"
         if p == "gemini":
-            model = self.model or "gemini-1.5-flash"
-            return f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+            return f"https://generativelanguage.googleapis.com/v1beta/models/{self.resolve_model()}:generateContent"
         if p == "ollama":
             return "http://localhost:11434/api/generate"
         return ""
@@ -77,11 +75,11 @@ class AIProviderConfig:
             return self.model
         p = self.provider.lower().replace("-", "_")
         if p == "openai":
-            return "gpt-4o"
+            return "gpt-6-luna"
         if p == "anthropic":
-            return "claude-3-5-sonnet-20241022"
+            return "claude-opus-5-5"
         if p == "gemini":
-            return "gemini-1.5-flash"
+            return "gemini-flash-latest"
         if p == "ollama":
             return "llama3:latest"
         if p in {"codex", "codex_cli"}:
@@ -641,7 +639,7 @@ def generate_heuristic_review(report: dict[str, Any]) -> AIReviewResult:
             title=f"Purge Redundant Standalone Installers ({format_bytes(inst_bytes)})",
             impact_reclaim_bytes=inst_bytes,
             safety_rating="high_safety",
-            summary=f"Identified standalone .exe/.msi setup kits for software that is already installed on this machine.",
+            summary="Identified standalone .exe/.msi setup kits for software that is already installed on this machine.",
             technical_detail="Registry inspection confirmed matching applications are registered and active. Standalone installation files in downloads or soft directories are safe to delete.",
             suggested_action="# Review and delete matching installer executables in Downloads/Soft Installed",
             affected_paths=[m.get("installer_path", "") for m in insts.get("matches", []) if m.get("installer_path")],
@@ -717,7 +715,7 @@ def generate_heuristic_review(report: dict[str, Any]) -> AIReviewResult:
             impact_reclaim_bytes=0,
             safety_rating="high_safety",
             summary=f"Drive {dmedia.get('root_drive', 'T:')} is a mechanical SATA HDD ({speed} RPM). File count matters more than byte count.",
-            technical_detail=f"Rotational hard drives have 10-15 ms mechanical head seek times. Accumulating over 50,000 files in build caches (.pnpm-store) or cloud sync folders (.tmp.driveupload) creates severe MFT fragmentation and system stalls. Purging high file count folders restores responsiveness.",
+            technical_detail="Rotational hard drives have 10-15 ms mechanical head seek times. Accumulating over 50,000 files in build caches (.pnpm-store) or cloud sync folders (.tmp.driveupload) creates severe MFT fragmentation and system stalls. Purging high file count folders restores responsiveness.",
             suggested_action="# Prioritize clearing fragmented file trees over large single video/ISO files",
             affected_paths=[],
         ))
@@ -1309,7 +1307,6 @@ def query_ai_advisor(report: dict[str, Any], config: AIProviderConfig | None = N
                     {"role": "system", "content": system_prompt},
                     {"role": "user", "content": user_prompt},
                 ],
-                "temperature": cfg.temperature,
                 "response_format": {"type": "json_object"},
             }
             req = urllib.request.Request(endpoint, data=json.dumps(body).encode("utf-8"), headers=headers, method="POST")
@@ -1337,14 +1334,19 @@ def query_ai_advisor(report: dict[str, Any], config: AIProviderConfig | None = N
             }
             body = {
                 "model": model,
-                "max_tokens": 4096,
+                "max_tokens": 16000,  # thinking counts towards this
                 "system": system_prompt,
                 "messages": [{"role": "user", "content": user_prompt}],
-                "temperature": cfg.temperature,
             }
             req = urllib.request.Request(endpoint, data=json.dumps(body).encode("utf-8"), headers=headers, method="POST")
             with urllib.request.urlopen(req, timeout=cfg.timeout_seconds) as resp:
                 resp_data = json.loads(resp.read().decode("utf-8"))
+            if resp_data.get("stop_reason") in {"refusal", "max_tokens"}:
+                reason = "declined to review this report" if resp_data["stop_reason"] == "refusal" else "ran out of room before finishing its answer"
+                return AIReviewResult(
+                    ok=False, provider=provider, model=model, summary_verdict="AI provider gave no usable answer", overall_score=0,
+                    error=f"{model} {reason}. The built-in review still works.",
+                )
             content_blocks = resp_data.get("content") or []
             raw_text = "".join(b.get("text", "") for b in content_blocks if b.get("type") == "text")
             usage = resp_data.get("usage") or {}
@@ -1360,8 +1362,7 @@ def query_ai_advisor(report: dict[str, Any], config: AIProviderConfig | None = N
             )
 
         elif provider == "gemini":
-            headers = {"Content-Type": "application/json"}
-            url = f"{endpoint}?key={api_key}" if "?" not in endpoint else f"{endpoint}&key={api_key}"
+            headers = {"Content-Type": "application/json", "x-goog-api-key": api_key}  # a key in the URL ends up in logs
             body = {
                 "contents": [
                     {
@@ -1371,16 +1372,15 @@ def query_ai_advisor(report: dict[str, Any], config: AIProviderConfig | None = N
                     }
                 ],
                 "generationConfig": {
-                    "temperature": cfg.temperature,
                     "responseMimeType": "application/json",
                 },
             }
-            req = urllib.request.Request(url, data=json.dumps(body).encode("utf-8"), headers=headers, method="POST")
+            req = urllib.request.Request(endpoint, data=json.dumps(body).encode("utf-8"), headers=headers, method="POST")
             with urllib.request.urlopen(req, timeout=cfg.timeout_seconds) as resp:
                 resp_data = json.loads(resp.read().decode("utf-8"))
             candidates = resp_data.get("candidates") or []
             parts = ((candidates[0] if candidates else {}).get("content") or {}).get("parts") or []
-            raw_text = parts[0].get("text", "") if parts else ""
+            raw_text = "".join(part.get("text", "") for part in parts if not part.get("thought"))
             meta = resp_data.get("usageMetadata") or {}
             parsed_json = json.loads(_clean_json_text(raw_text))
             return _parse_ai_json_response(

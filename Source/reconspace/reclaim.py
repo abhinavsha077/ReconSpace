@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import os
 from typing import Iterable
 
 from .models import Finding
@@ -49,7 +48,8 @@ def build_reclaim_summary(findings: Iterable[Finding]) -> dict:
         if _scope_type(f) == "application" or f.category == "Installed applications"
     )
 
-    path_rows = [f for f in rows if _scope_type(f) in {"file", "folder"}]
+    path_scopes = {"file", "folder", "application_cache", "package_store", "cloud_sync", "dev_build", "installer_correlation", "archive_correlation"}
+    path_rows = [f for f in rows if _scope_type(f) in path_scopes]
     # Parent paths first. For equal depth, safer/higher-confidence candidates win.
     disposition_order = {"probably_safe_cleanup": 0, "manual_review": 1}
     path_rows.sort(key=lambda f: (
@@ -63,7 +63,7 @@ def build_reclaim_summary(findings: Iterable[Finding]) -> dict:
     for f in path_rows:
         covered = False
         for parent in selected:
-            if _scope_type(parent) != "folder":
+            if _scope_type(parent) in {"file", "installer_correlation", "archive_correlation"}:
                 continue
             # Only a near-full parent reclaim estimate can cover descendants.
             parent_fraction = parent.estimated_reclaimable_bytes / max(1, parent.size_bytes)

@@ -1,5 +1,4 @@
 import ast
-import re
 import unittest
 from pathlib import Path
 
@@ -57,12 +56,6 @@ class SafetyV04Tests(unittest.TestCase):
         self.assertNotIn("compile", calls)
         self.assertNotIn("subprocess", text)
         self.assertNotIn("powershell", text.casefold())
-
-    def test_dashboard_has_no_mutating_route(self):
-        text = (ROOT / "webapp.py").read_text(encoding="utf-8").casefold()
-        routes = re.findall(r'parsed\.path\s*[!=]=\s*["\']([^"\']+)', text)
-        for route in routes:
-            self.assertFalse(any(word in route for word in ("delete", "cleanup", "uninstall", "prune", "remove", "execute")))
 
 
 if __name__ == "__main__":

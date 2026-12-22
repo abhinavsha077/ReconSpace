@@ -1,0 +1,282 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://reconspace.local/schemas/benchmark-rule.schema.json",
+  "title": "ReconSpace Benchmark Rule Schema v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "id",
+    "control_id",
+    "revision",
+    "title",
+    "description",
+    "rationale",
+    "category",
+    "dimension",
+    "severity",
+    "weight",
+    "scope",
+    "requires_elevation",
+    "applicability",
+    "probes",
+    "evaluation",
+    "defaults",
+    "mappings",
+    "dependencies",
+    "remediation",
+    "references",
+    "validation"
+  ],
+  "properties": {
+    "$schema": { "type": "string" },
+    "schema_version": { "const": "1.0.0" },
+    "id": { "type": "string", "pattern": "^[a-z][a-z0-9._-]{2,95}$" },
+    "control_id": { "type": "string", "pattern": "^[a-z][a-z0-9._-]{2,95}$" },
+    "revision": { "type": "integer", "minimum": 1 },
+    "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+    "description": { "type": "string", "minLength": 1, "maxLength": 2000 },
+    "rationale": { "type": "string", "minLength": 1, "maxLength": 4000 },
+    "category": {
+      "enum": [
+        "hardware_vbs",
+        "access_auth",
+        "defender_asr",
+        "network",
+        "privacy_bloat"
+      ]
+    },
+    "dimension": { "enum": ["security", "privacy", "informational"] },
+    "severity": { "enum": ["critical", "high", "medium", "low", "info"] },
+    "weight": { "type": "integer", "minimum": 0, "maximum": 10 },
+    "scope": { "enum": ["machine", "current_user", "volume", "local_account"] },
+    "requires_elevation": { "type": "boolean" },
+    "applicability": { "$ref": "#/$defs/expression" },
+    "probes": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 16,
+      "items": { "$ref": "#/$defs/probe" }
+    },
+    "evaluation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["predicate", "evidence_requirement", "precedence_id", "on_missing"],
+      "properties": {
+        "predicate": { "$ref": "#/$defs/expression" },
+        "evidence_requirement": { "enum": ["configuration", "runtime", "both"] },
+        "precedence_id": { "type": "string" },
+        "on_missing": { "enum": ["unknown", "default_catalog", "fail_explicit_requirement"] }
+      }
+    },
+    "defaults": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/default_record" }
+    },
+    "mappings": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/mapping_record" }
+    },
+    "dependencies": {
+      "type": "array",
+      "items": { "type": "string", "pattern": "^[a-z][a-z0-9._-]{2,95}$" }
+    },
+    "remediation": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": [
+        "recipe_id",
+        "mode",
+        "risk",
+        "requires_elevation",
+        "restart",
+        "reversible",
+        "impact",
+        "conflicts_with"
+      ],
+      "properties": {
+        "recipe_id": { "type": "string" },
+        "mode": { "enum": ["manual", "copy_only", "automated"] },
+        "risk": { "enum": ["low", "medium", "high"] },
+        "requires_elevation": { "type": "boolean" },
+        "restart": { "enum": ["none", "app", "sign_out", "os"] },
+        "reversible": { "type": "boolean" },
+        "impact": { "type": "string", "minLength": 1 },
+        "conflicts_with": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "powershell_script": { "type": "string" },
+        "reg_script": { "type": "string" },
+        "manual_steps": { "type": "string" }
+      }
+    },
+    "references": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "title", "url"],
+        "properties": {
+          "id": { "type": "string" },
+          "title": { "type": "string" },
+          "url": { "type": "string" },
+          "section": { "type": ["string", "null"] },
+          "retrieved_at": { "type": ["string", "null"] },
+          "artifact_sha256": { "type": ["string", "null"] }
+        }
+      }
+    },
+    "validation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "fixture_ids", "tested_contexts", "reviewed_at"],
+      "properties": {
+        "status": { "enum": ["draft", "verified", "retired"] },
+        "fixture_ids": { "type": "array", "items": { "type": "string" } },
+        "tested_contexts": { "type": "array", "items": { "type": "string" } },
+        "reviewed_at": { "type": ["string", "null"] }
+      }
+    },
+    "extensions": {
+      "type": "object",
+      "additionalProperties": true
+    }
+  },
+  "$defs": {
+    "expression": {
+      "type": "object",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "required": ["all"],
+          "properties": {
+            "all": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 16,
+              "items": { "$ref": "#/$defs/expression" }
+            }
+          }
+        },
+        {
+          "additionalProperties": false,
+          "required": ["any"],
+          "properties": {
+            "any": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 16,
+              "items": { "$ref": "#/$defs/expression" }
+            }
+          }
+        },
+        {
+          "additionalProperties": false,
+          "required": ["not"],
+          "properties": {
+            "not": { "$ref": "#/$defs/expression" }
+          }
+        },
+        {
+          "additionalProperties": false,
+          "required": ["field", "op", "value"],
+          "properties": {
+            "field": { "type": "string" },
+            "op": {
+              "enum": [
+                "eq",
+                "ne",
+                "lt",
+                "lte",
+                "gt",
+                "gte",
+                "in",
+                "contains",
+                "set_equals",
+                "exists"
+              ]
+            },
+            "value": {}
+          }
+        }
+      ]
+    },
+    "probe": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "kind", "timeout_ms", "max_age_ms", "required"],
+      "properties": {
+        "id": { "type": "string" },
+        "kind": { "enum": ["registry", "cim", "native", "command"] },
+        "timeout_ms": { "type": "integer", "minimum": 100, "maximum": 10000 },
+        "max_age_ms": { "type": "integer", "minimum": 0, "maximum": 60000 },
+        "required": { "type": "boolean" },
+        "hive": { "enum": ["HKLM", "HKCU"] },
+        "key": { "type": "string" },
+        "value_name": { "type": "string" },
+        "view": { "enum": ["32", "64", "default"] },
+        "value_type": {
+          "enum": [
+            "REG_DWORD",
+            "REG_QWORD",
+            "REG_SZ",
+            "REG_EXPAND_SZ",
+            "REG_MULTI_SZ",
+            "REG_BINARY"
+          ]
+        },
+        "collector_id": { "type": "string" },
+        "fields": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      }
+    },
+    "default_record": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "when", "value", "source_ref", "fixture_ids", "verification", "valid_until_build"],
+      "properties": {
+        "id": { "type": "string" },
+        "when": { "$ref": "#/$defs/expression" },
+        "value": {},
+        "source_ref": { "type": "string" },
+        "fixture_ids": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+        "verification": { "enum": ["documented_and_tested", "runtime_confirmed"] },
+        "valid_until_build": { "type": ["integer", "null"] }
+      }
+    },
+    "mapping_record": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "profile_id",
+        "profile_version",
+        "requirement_id",
+        "source_ref",
+        "source_section",
+        "relationship",
+        "verified",
+        "predicate",
+        "evidence_requirement",
+        "severity",
+        "weight"
+      ],
+      "properties": {
+        "profile_id": { "type": "string" },
+        "profile_version": { "type": "string" },
+        "requirement_id": { "type": "string" },
+        "source_ref": { "type": "string" },
+        "source_section": { "type": "string" },
+        "relationship": { "enum": ["exact", "partial", "supporting"] },
+        "verified": { "type": "boolean" },
+        "predicate": { "$ref": "#/$defs/expression" },
+        "evidence_requirement": { "enum": ["effective", "explicit_policy"] },
+        "severity": { "enum": ["critical", "high", "medium", "low", "info"] },
+        "weight": { "type": "integer", "minimum": 0, "maximum": 10 }
+      }
+    }
+  }
+}

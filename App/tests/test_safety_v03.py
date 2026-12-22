@@ -28,6 +28,21 @@ BANNED_COMMAND_FRAGMENTS = [
     "powercfg /hibernate off", "compact /c", "diskpart",
 ]
 
+# Every route that can change the PC. Adding one here is a deliberate decision: it must go
+# through Handler._change (one at a time) and refuse to act without confirm=true.
+CHANGING_ROUTES = {
+    "/api/execute-cleanup", "/api/action/apply", "/api/action/execute", "/api/quick-clean/run", "/api/recycle-bin/empty",
+    "/api/actions/apply", "/api/actions/execute", "/api/actions/rollback", "/api/debloat/toggle",
+    "/api/startup/toggle", "/api/apps/uninstall", "/api/apps/leftovers/clean",
+}
+CHANGE_WORDS = ("delete", "cleanup", "uninstall", "prune", "remove", "execute", "empty", "apply", "rollback", "toggle", "run", "clean")
+
+
+def server_routes() -> set[str]:
+    source = (ROOT / "webapp.py").read_text(encoding="utf-8")
+    server = source[:source.index("def _html(")] + source[source.index("class Handler("):]
+    return {route for route in re.findall(r'"(/api/[a-z/-]+)"', server)}
+
 
 class SafetyTests(unittest.TestCase):
     def test_core_has_no_destructive_python_calls(self):
@@ -67,12 +82,19 @@ class SafetyTests(unittest.TestCase):
         text = (ROOT / "windows_collectors.py").read_text(encoding="utf-8")
         self.assertIn("shell=False", text)
 
-    def test_webapp_exposes_no_cleanup_delete_uninstall_endpoint(self):
-        text = (ROOT / "webapp.py").read_text(encoding="utf-8").casefold()
-        route_literals = re.findall(r'parsed\.path\s*==\s*["\']([^"\']+)', text)
-        route_literals += re.findall(r'parsed\.path\s*!=\s*["\']([^"\']+)', text)
-        for route in route_literals:
-            self.assertFalse(any(word in route for word in ("delete", "cleanup", "uninstall", "prune", "remove", "execute")), route)
+    def test_only_listed_routes_can_change_the_pc(self):
+        suspicious = {route for route in server_routes() if any(word in route for word in CHANGE_WORDS)}
+        # Maintenance tasks (flush DNS, trim memory) delete nothing and need no confirmation;
+        # /api/quick-clean only measures.
+        self.assertEqual(suspicious - {"/api/maintenance/run", "/api/quick-clean"}, CHANGING_ROUTES)
+
+    def test_changing_routes_run_through_the_shared_guard(self):
+        server = (ROOT / "webapp.py").read_text(encoding="utf-8")
+        server = server[server.index("    def do_POST("):]
+        for route in CHANGING_ROUTES - {"/api/execute-cleanup"}:
+            branch = server[server.index(f'"{route}"'):]
+            branch = branch[:branch.index("            return\n")]
+            self.assertIn("self._change(", branch, route)
 
     def test_windows_inventory_command_allowlist_is_query_only(self):
         text = (ROOT / "windows_collectors.py").read_text(encoding="utf-8").casefold()

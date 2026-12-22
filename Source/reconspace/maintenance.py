@@ -115,7 +115,7 @@ def purge_standby_ram() -> tuple[bool, int, str]:
     freed_mb = freed // (1024 * 1024)
     msg = (
         f"Trimmed working sets across {trimmed_count} active processes. "
-        f"Freed approx {freed_mb} MB physical RAM (load decreased to {mem_after['load_percent']}%)."
+        f"About {freed_mb:,} MB became available; memory use is now {mem_after['load_percent']}%. Apps reload what they need, so this helps most before starting something heavy."
     )
     return True, freed, msg
 
@@ -134,12 +134,43 @@ def flush_dns() -> tuple[bool, str]:
         return False, f"Failed to execute DNS flush: {exc}"
 
 
-def restart_search_indexer() -> tuple[bool, str]:
-    """Provide guided restart instruction for Windows Search indexer."""
-    if not IS_WINDOWS:
-        return False, "Windows Search restart is supported on Windows only."
+def _is_admin() -> bool:
+    from .actions.safety import is_user_admin
 
-    return True, "To restart search indexer, run in elevated PowerShell: Restart-Service -Name wsearch"
+    return is_user_admin()
+
+
+def _run_admin_command(command: list[str], timeout: int) -> tuple[bool, str]:
+    """Run one fixed maintenance command that needs administrator rights."""
+    if not IS_WINDOWS:
+        return False, "This task is supported on Windows only."
+    if not _is_admin():
+        return False, "This task needs administrator rights. Restart ReconSpace as administrator and try again."
+    from .windows_collectors import run_ai_cli_command  # the app's single shell=False process runner
+
+    code, stdout, stderr = run_ai_cli_command(command, timeout=timeout)
+    return code == 0, (stderr or stdout).strip()
+
+
+def restart_search_indexer() -> tuple[bool, str]:
+    """Restart the Windows Search service."""
+    ok, detail = _run_admin_command(
+        ["powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", "Restart-Service -Name WSearch -Force -ErrorAction Stop"], 90,
+    )
+    return (True, "Windows Search restarted.") if ok else (False, detail or "Windows Search could not be restarted.")
+
+
+def optimize_system_drive() -> tuple[bool, str]:
+    """Send TRIM to the system SSD. Hard disks are left to Windows' own weekly schedule."""
+    from .storage_media import is_mechanical
+
+    letter = os.environ.get("SystemDrive", "C:")[:1]
+    if IS_WINDOWS and is_mechanical(f"{letter}:\\"):
+        return False, f"{letter}: is a hard disk, which does not use TRIM. Windows defragments it on its own schedule."
+    ok, detail = _run_admin_command(
+        ["powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", f"Optimize-Volume -DriveLetter {letter} -ReTrim -ErrorAction Stop"], 600,
+    )
+    return (True, f"TRIM finished on {letter}:.") if ok else (False, detail or f"TRIM could not run on {letter}:.")
 
 
 def get_maintenance_recipes() -> list[dict[str, Any]]:
@@ -160,10 +191,11 @@ def get_maintenance_recipes() -> list[dict[str, Any]]:
             "type": "cmd_admin",
         },
         {
+            # Without /ResetBase, which would make installed updates impossible to uninstall.
             "id": "dism_component_cleanup",
             "title": "DISM StartComponentCleanup",
             "description": "Cleans up superseded components and reduces the size of the WinSxS directory.",
-            "command": "DISM.exe /Online /Cleanup-Image /StartComponentCleanup /ResetBase",
+            "command": "DISM.exe /Online /Cleanup-Image /StartComponentCleanup",
             "type": "cmd_admin",
         },
     ]
@@ -195,7 +227,13 @@ def get_all_maintenance_status() -> dict[str, Any]:
             {
                 "id": "restart_search",
                 "name": "Restart Windows Search",
-                "description": "Fix hung or sluggish Start menu and folder search indexing.",
+                "description": "Fix hung or sluggish Start menu and folder search indexing. Needs administrator rights.",
+                "action": "run_now",
+            },
+            {
+                "id": "optimize_disk",
+                "name": "TRIM the System SSD",
+                "description": "Tells the SSD which blocks are free so writes stay fast. Needs administrator rights.",
                 "action": "run_now",
             },
         ],
@@ -204,91 +242,40 @@ def get_all_maintenance_status() -> dict[str, Any]:
 
 
 
-def _terminate_process_by_name(image_name: str) -> None:
-    try:
-        import ctypes
-        import ctypes.wintypes
-
-        class PROCESSENTRY32(ctypes.Structure):
-            _fields_ = [
-                ("dwSize", ctypes.wintypes.DWORD),
-                ("cntUsage", ctypes.wintypes.DWORD),
-                ("th32ProcessID", ctypes.wintypes.DWORD),
-                ("th32DefaultHeapID", ctypes.c_size_t),
-                ("th32ModuleID", ctypes.wintypes.DWORD),
-                ("cntThreads", ctypes.wintypes.DWORD),
-                ("th32ParentProcessID", ctypes.wintypes.DWORD),
-                ("pcPriClassBase", ctypes.c_long),
-                ("dwFlags", ctypes.wintypes.DWORD),
-                ("szExeFile", ctypes.c_char * 260),
-            ]
-
-        h = ctypes.windll.kernel32.CreateToolhelp32Snapshot(2, 0)
-        pe = PROCESSENTRY32()
-        pe.dwSize = ctypes.sizeof(PROCESSENTRY32)
-        pids = []
-        target = image_name.lower()
-        if ctypes.windll.kernel32.Process32First(h, ctypes.byref(pe)):
-            while True:
-                name = pe.szExeFile.decode("ansi", errors="ignore").lower()
-                if name == target:
-                    pids.append(pe.th32ProcessID)
-                if not ctypes.windll.kernel32.Process32Next(h, ctypes.byref(pe)):
-                    break
-        ctypes.windll.kernel32.CloseHandle(h)
-
-        PROCESS_TERMINATE = 0x0001
-        for pid in pids:
-            ph = ctypes.windll.kernel32.OpenProcess(PROCESS_TERMINATE, False, pid)
-            if ph:
-                ctypes.windll.kernel32.TerminateProcess(ph, 1)
-                ctypes.windll.kernel32.CloseHandle(ph)
-    except Exception:
-        pass
-
-
 def restart_explorer_shell() -> tuple[bool, str]:
-    """Flush icon cache and reload Windows Explorer shell."""
+    """Restart the taskbar and desktop. Open folder windows close."""
     if not IS_WINDOWS:
         return False, "Explorer shell restart is supported on Windows only."
+    import time
 
-    local_app_data = os.environ.get("LOCALAPPDATA", "")
-    icon_cache = os.path.join(local_app_data, "IconCache.db")
-    purged_icon = False
-    if os.path.exists(icon_cache):
-        try:
-            from .runner import safe_recycle_path
-            ok, _ = safe_recycle_path(icon_cache)
-            purged_icon = ok
-        except Exception:
-            pass
+    from .runner import running_process_names
+    from .windows_collectors import run_ai_cli_command, start_detached
 
-    try:
-        import subprocess
-        import time
-        _terminate_process_by_name("explorer.exe")
+    run_ai_cli_command(["taskkill.exe", "/F", "/IM", "explorer.exe"], timeout=15)
+    # Windows normally restarts the shell itself; starting a second copy would open a folder window.
+    for _ in range(10):
         time.sleep(0.5)
-        subprocess.Popen(["explorer.exe"])
-        msg = "Explorer shell restarted successfully."
-        if purged_icon:
-            msg += " Shell IconCache.db was purged."
-        return True, msg
-    except Exception as exc:
-        return False, f"Failed to restart explorer: {exc}"
+        if "explorer.exe" in running_process_names():
+            return True, "Explorer restarted."
+    try:
+        start_detached(["explorer.exe"])
+    except OSError as exc:
+        return False, f"Explorer did not come back ({exc}). Press Ctrl+Shift+Esc, then run explorer.exe."
+    return True, "Explorer restarted."
 
 
 def run_maintenance_task(task_id: str) -> tuple[bool, str]:
     """Execute an in-app maintenance action directly."""
     tid = (task_id or "").strip().lower()
     if tid in ("purge_ram", "free_ram", "ram"):
-        ok, freed, msg = purge_standby_ram()
-        return ok, msg
-    elif tid in ("flush_dns", "dns"):
-        return flush_dns()
-    elif tid in ("restart_explorer", "explorer_restart", "explorer"):
-        return restart_explorer_shell()
-    elif tid in ("restart_search", "search"):
-        return restart_search_indexer()
-    elif tid in ("optimize_disk", "trim", "ssd_trim"):
-        return True, "Triggered volume optimization recipe: Optimize-Volume -DriveLetter C -ReTrim"
+        ok, _, message = purge_standby_ram()
+        return ok, message
+    tasks = {
+        "flush_dns": flush_dns, "dns": flush_dns,
+        "restart_explorer": restart_explorer_shell, "explorer_restart": restart_explorer_shell, "explorer": restart_explorer_shell,
+        "restart_search": restart_search_indexer, "search": restart_search_indexer,
+        "optimize_disk": optimize_system_drive, "trim": optimize_system_drive, "ssd_trim": optimize_system_drive,
+    }
+    if tid in tasks:
+        return tasks[tid]()
     return False, f"Unknown maintenance task: {task_id}"

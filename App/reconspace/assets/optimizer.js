@@ -10,13 +10,13 @@
   let selectedIds = new Set();
 
   function getToken() {
-    return (window.TOKEN || (new URLSearchParams(window.location.search)).get('token') || '');
+    // The page removes the token from the address bar, so read the shared constant instead.
+    return token;
   }
 
   function apiFetch(url, options = {}) {
-    const token = getToken();
     const headers = Object.assign({}, options.headers || {}, {
-      'X-ReconSpace-Token': token,
+      'X-ReconSpace-Token': getToken(),
       'Accept': 'application/json'
     });
     return fetch(url, Object.assign({}, options, { headers }));
@@ -34,6 +34,23 @@
   function init() {
     bindEvents();
     loadPlan();
+    loadTasks();
+  }
+
+  // One-off fixes. They change no settings, so there is nothing to undo.
+  async function loadTasks() {
+    const box = document.getElementById('optimizerTasks');
+    if (!box) return;
+    let tasks;
+    try { tasks = (await rsApi('/api/maintenance/status')).status.tasks; } catch (error) { return; }
+    box.innerHTML = tasks.map(t => `<button type="button" class="secondary" data-task="${esc(t.id)}" title="${esc(t.description)}">${esc(t.name)}</button>`).join('');
+    box.querySelectorAll('[data-task]').forEach(button => button.onclick = async () => {
+      if (button.dataset.task === 'restart_explorer' && !window.confirm('Restart Explorer? The taskbar disappears for a few seconds and open folder windows close.')) return;
+      button.disabled = true;
+      try { rsMessage(button.textContent, (await rsApi('/api/maintenance/run', { task: button.dataset.task })).message); }
+      catch (error) { rsMessage(button.textContent, error.message); }
+      button.disabled = false;
+    });
   }
 
   function bindEvents() {
@@ -49,7 +66,7 @@
     if (selectAllCheck) {
       selectAllCheck.addEventListener('change', e => {
         const checked = e.target.checked;
-        const visibleItems = getFilteredItems();
+        const visibleItems = getFilteredItems().filter(selectable);
         visibleItems.forEach(it => {
           if (checked) selectedIds.add(it.id);
           else selectedIds.delete(it.id);
@@ -91,55 +108,69 @@
     });
   }
 
+  // The engine uses finer categories than the filter buttons.
+  function groupOf(item) {
+    if (item.category === 'service_tuning') return 'services';
+    if (item.category.startsWith('debloat_')) return 'debloat_registry';
+    return item.category === 'disk_cleanup' ? 'disk_cleanup' : 'system_tuning';
+  }
+
+  const selectable = item => !item.already_applied && !item.blocked_reason && (currentPlan.is_admin || !item.requires_elevation);
+
   function loadPlan() {
-    apiFetch('/api/actions/plan')
-      .then(res => res.json())
+    return apiFetch('/api/actions/plan')
+      .then(res => res.json().then(data => {
+        if (!res.ok || !data.items) throw new Error(data.error || `Request failed (${res.status})`);
+        return data;
+      }))
       .then(data => {
         currentPlan = data;
-        // Default select all items initially
+        // Start with the safe, quick set. Everything else is a choice.
         selectedIds.clear();
-        (data.items || []).forEach(it => selectedIds.add(it.id));
+        data.items.filter(it => it.recommended && selectable(it)).forEach(it => selectedIds.add(it.id));
         renderHero();
         renderTable();
         updateCategoryCounts();
       })
-      .catch(err => console.error('Failed to load action plan:', err));
+      .catch(err => {
+        const list = document.getElementById('optimizerList');
+        if (list) list.innerHTML = `<div class="error" style="padding:24px;text-align:center">Could not load optimizations: ${esc(err.message)}</div>`;
+      });
   }
 
   function renderHero() {
     if (!currentPlan) return;
     const prof = currentPlan.hardware_profile || {};
-    const ramGb = prof.total_ram_bytes ? (prof.total_ram_bytes / (1024**3)).toFixed(1) : 'Unknown';
+    const ramGb = prof.ram_gb ?? 'Unknown';
     const formFactor = prof.is_laptop ? 'Laptop / Mobile' : 'Desktop / Workstation';
     const driveType = prof.is_ssd ? 'Solid State Drive (SSD/NVMe)' : 'Hard Disk Drive (HDD)';
-    const safety = currentPlan.safety_report || {};
+    const pending = currentPlan.items.filter(it => !it.already_applied && !it.blocked_reason).length;
 
     const ramEl = document.getElementById('optHwRam');
     if (ramEl) ramEl.textContent = `${ramGb} GB RAM`;
 
     const ramSubEl = document.getElementById('optHwRamSub');
-    if (ramSubEl) ramSubEl.textContent = `SvcHost split: ${(prof.total_ram_bytes ? prof.total_ram_bytes / 1024 : 0).toLocaleString()} KB`;
+    if (ramSubEl) ramSubEl.textContent = `${pending} of ${currentPlan.items.length} optimizations not applied yet`;
 
     const ffEl = document.getElementById('optHwFormFactor');
     if (ffEl) ffEl.textContent = formFactor;
 
     const ffSubEl = document.getElementById('optHwFormFactorSub');
-    if (ffSubEl) ffSubEl.textContent = prof.is_laptop ? 'Battery & Power Plan Guard Active' : 'Hibernation Disabled for Space';
+    if (ffSubEl) ffSubEl.textContent = prof.is_laptop ? 'Hibernation is left on' : 'Hibernation can be turned off';
 
     const driveEl = document.getElementById('optHwDrive');
     if (driveEl) driveEl.textContent = driveType;
 
     const safetyEl = document.getElementById('optHwSafety');
     if (safetyEl) {
-      safetyEl.textContent = safety.is_admin ? 'Elevated Administrator' : 'Standard User (Elevation Needed)';
-      safetyEl.style.color = safety.is_admin ? 'var(--good)' : 'var(--warn)';
+      safetyEl.innerHTML = currentPlan.is_admin ? 'Administrator' : 'Standard user <button type="button" class="link-button" onclick="restartAsAdmin()">Restart as admin</button>';
     }
   }
 
   function getFilteredItems() {
     if (!currentPlan || !currentPlan.items) return [];
     return currentPlan.items.filter(it => {
-      if (activeCategory !== 'all' && it.category !== activeCategory) return false;
+      if (activeCategory !== 'all' && groupOf(it) !== activeCategory) return false;
       if (searchQuery) {
         const text = `${it.title} ${it.description} ${it.target}`.toLowerCase();
         if (!text.includes(searchQuery)) return false;
@@ -153,10 +184,10 @@
     const items = currentPlan.items;
     const counts = {
       all: items.length,
-      system_tuning: items.filter(i => i.category === 'system_tuning').length,
-      services: items.filter(i => i.category === 'services').length,
-      debloat_registry: items.filter(i => i.category === 'debloat_registry').length,
-      disk_cleanup: items.filter(i => i.category === 'disk_cleanup').length,
+      system_tuning: items.filter(i => groupOf(i) === 'system_tuning').length,
+      services: items.filter(i => groupOf(i) === 'services').length,
+      debloat_registry: items.filter(i => groupOf(i) === 'debloat_registry').length,
+      disk_cleanup: items.filter(i => groupOf(i) === 'disk_cleanup').length,
     };
     Object.keys(counts).forEach(k => {
       const el = document.getElementById(`optCount_${k}`);
@@ -168,7 +199,8 @@
     const tbody = document.getElementById('optimizerList');
     if (!tbody) return;
 
-    const items = getFilteredItems();
+    // Things still to do come first, finished ones last.
+    const items = getFilteredItems().sort((a, b) => (selectable(b) - selectable(a)) || (a.already_applied - b.already_applied));
     if (!items.length) {
       tbody.innerHTML = `<div style="padding:32px;text-align:center;color:var(--text-dim)">No optimization actions match your filter.</div>`;
       return;
@@ -178,19 +210,23 @@
       const checked = selectedIds.has(it.id) ? 'checked' : '';
       const isReversible = it.action_type !== 'DISM_CLEANUP' && it.action_type !== 'RECYCLE_PATH';
       const badgeCls = isReversible ? 'reversible' : 'cleanup';
-      const badgeLabel = isReversible ? '✦ Reversible' : '⚠ Disk Cleanup';
+      const badgeLabel = isReversible ? 'Can be undone' : it.action_type === 'DISM_CLEANUP' ? 'Permanent' : 'Recycle Bin';
+      const state = it.already_applied ? (it.current === 'Not installed' || it.current === 'Nothing to clean' ? it.current : 'Already set')
+        : it.blocked_reason ? 'Not advised here'
+        : !currentPlan.is_admin && it.requires_elevation ? 'Needs administrator'
+        : it.current ? `Now: ${it.current}` : '';
 
       return `
         <div class="optimizer-row" data-id="${esc(it.id)}">
           <div>
-            <input type="checkbox" class="optimizer-checkbox item-check" data-id="${esc(it.id)}" ${checked}>
+            <input type="checkbox" class="optimizer-checkbox item-check" aria-label="${esc(it.title)}" data-id="${esc(it.id)}" ${checked} ${selectable(it) ? '' : 'disabled'}>
           </div>
           <div class="optimizer-title-cell">
             <span class="item-title" title="${esc(it.title)}">${esc(it.title)}</span>
-            <span class="item-desc" title="${esc(it.description)}">${esc(it.description)}</span>
+            <span class="item-desc" title="${esc(it.description)} ${esc(it.estimated_benefit)}">${esc(it.blocked_reason || it.description)}</span>
           </div>
           <div class="optimizer-target-cell" title="${esc(it.target)}">${esc(it.target)}</div>
-          <div class="optimizer-benefit-cell">${esc(it.estimated_benefit || 'Performance')}</div>
+          <div class="optimizer-benefit-cell" title="${esc(it.blocked_reason || it.estimated_benefit)}">${esc(state)}</div>
           <div>
             <span class="optimizer-reversible-badge ${badgeCls}">${badgeLabel}</span>
           </div>
@@ -221,6 +257,14 @@
     const el = document.getElementById('optSelectedCounter');
     if (el) {
       el.textContent = `${selectedIds.size} of ${currentPlan ? currentPlan.items.length : 0} selected`;
+    }
+    const selectAll = document.getElementById('optimizerSelectAllCheck');
+    if (selectAll && currentPlan) {
+      const open = getFilteredItems().filter(selectable);
+      const picked = open.filter(it => selectedIds.has(it.id)).length;
+      selectAll.checked = open.length > 0 && picked === open.length;
+      selectAll.indeterminate = picked > 0 && picked < open.length;
+      selectAll.disabled = !open.length;
     }
     const applyBtn = document.getElementById('optimizerApplyBtn');
     if (applyBtn) {
@@ -259,9 +303,9 @@
     const count = selectedIds.size;
     const confirmed = window.confirm(
       `Apply ${count} selected optimizations?\n\n` +
-      `• A Windows System Restore Point and registry backup will be created.\n` +
-      `• All registry and service changes are recorded in an inverse rollback ledger.\n` +
-      `• You can undo this session at any time with 1 click.`
+      `• Windows makes a restore point first, or ReconSpace backs up the affected registry keys.\n` +
+      `• Setting and service changes can be undone from Rollback History.\n` +
+      `• Cleaned files go to the Recycle Bin. Windows update cleanup is permanent.`
     );
     if (!confirmed) return;
 
@@ -269,8 +313,8 @@
     const content = document.getElementById('optimizerDrawerContent');
     content.innerHTML = `
       <div style="padding:15px;color:var(--primary);">
-        <p>Creating System Restore Point and applying optimizations...</p>
-        <p style="font-size:11px;color:var(--text-dim);">Please wait, this may take a few moments.</p>
+        <p>Saving a restore point, then applying your choices…</p>
+        <p style="font-size:11px;color:var(--text-dim);">This can take a few minutes. Windows update cleanup can take up to 30.</p>
       </div>
     `;
 
@@ -311,7 +355,7 @@
     const actions = res.actions || [];
     const successCount = actions.filter(a => a.status === 'SUCCESS').length;
     const skippedCount = actions.filter(a => a.status.startsWith('SKIPPED')).length;
-    const failedCount = actions.filter(a => a.status === 'FAILED').length;
+    const failedCount = actions.filter(a => a.status === 'FAILED' || a.status === 'REJECTED_SAFETY_POLICY').length;
 
     let html = `
       <div style="display:flex;gap:12px;margin-bottom:14px;">
@@ -320,7 +364,7 @@
           <span class="hw-val" style="color:var(--good);">${successCount}</span>
         </div>
         <div class="optimizer-hw-card" style="flex:1;">
-          <span class="hw-title">Already Set</span>
+          <span class="hw-title">Skipped</span>
           <span class="hw-val" style="color:var(--text-dim);">${skippedCount}</span>
         </div>
         <div class="optimizer-hw-card" style="flex:1;">
@@ -330,12 +374,11 @@
       </div>
     `;
 
-    if (res.ledger_id && !isDryRun) {
+    if (res.ledger_path && !isDryRun) {
       html += `
         <div class="notice" style="margin-bottom:14px;">
-          <b>Rollback Session Saved:</b><br>
-          <code style="font-size:11px;">${esc(res.ledger_id)}</code><br>
-          <small>Reversible ledger stored with SHA-256 integrity signature.</small>
+          <b>Undo is available</b> in Rollback History.<br>
+          <small>${res.restore_point_created ? 'Windows also created a restore point.' : res.registry_backup_created ? 'The affected registry keys were also backed up.' : ''} Some changes take effect after you sign out or restart.</small>
         </div>
       `;
     }
@@ -425,9 +468,16 @@
   }
 
   function exportIntune() {
-    const token = getToken();
-    const url = `/api/actions/export-intune${token ? `?token=${encodeURIComponent(token)}` : ''}`;
-    window.location.href = url;
+    apiFetch('/api/actions/export-intune')
+      .then(res => { if (!res.ok) throw new Error(`Request failed (${res.status})`); return res.blob(); })
+      .then(blob => {
+        const link = document.createElement('a');
+        link.href = URL.createObjectURL(blob);
+        link.download = 'ReconSpace-Intune-Remediation.zip';
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+      })
+      .catch(err => alert('Export failed: ' + err.message));
   }
 
   function openDrawer(title) {

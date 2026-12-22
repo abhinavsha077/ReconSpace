@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 import os
 from collections import defaultdict
-from typing import Callable
+from typing import Any, Callable
 
 from .models import DuplicateGroup
 from .sizeutil import allocated_size
@@ -108,7 +108,11 @@ def get_file_ntfs_identity(path: str) -> tuple[int, int] | None:
     FILE_FLAG_BACKUP_SEMANTICS = 0x02000000
 
     try:
-        h = ctypes.windll.kernel32.CreateFileW(
+        kernel32 = ctypes.WinDLL("kernel32")
+        kernel32.CreateFileW.restype = wintypes.HANDLE
+        kernel32.GetFileInformationByHandle.argtypes = [wintypes.HANDLE, ctypes.c_void_p]
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        h = kernel32.CreateFileW(
             path,
             FILE_READ_ATTRIBUTES,
             FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
@@ -120,7 +124,7 @@ def get_file_ntfs_identity(path: str) -> tuple[int, int] | None:
     except Exception:
         h = -1
 
-    if h in (-1, 0, 0xFFFFFFFFFFFFFFFF, 0xFFFFFFFF):
+    if h in (None, -1, 0, wintypes.HANDLE(-1).value):
         try:
             st = os.stat(path, follow_symlinks=False)
             ino = int(getattr(st, "st_ino", 0) or 0)
@@ -133,7 +137,7 @@ def get_file_ntfs_identity(path: str) -> tuple[int, int] | None:
 
     try:
         info = BY_HANDLE_FILE_INFORMATION()
-        ok = ctypes.windll.kernel32.GetFileInformationByHandle(h, ctypes.byref(info))
+        ok = kernel32.GetFileInformationByHandle(h, ctypes.byref(info))
         if ok:
             vol = int(info.dwVolumeSerialNumber)
             idx = (int(info.nFileIndexHigh) << 32) | int(info.nFileIndexLow)
@@ -141,7 +145,7 @@ def get_file_ntfs_identity(path: str) -> tuple[int, int] | None:
     except Exception:
         pass
     finally:
-        ctypes.windll.kernel32.CloseHandle(h)
+        kernel32.CloseHandle(h)
 
     return None
 
@@ -241,7 +245,7 @@ def find_duplicate_groups(
                     errors.append(f"{path}: {type(exc).__name__}: {exc}")
             finally:
                 done += 1
-                if progress:
+                if progress and (done == candidate_total or done % 20 == 0):
                     progress({"phase": "duplicates", "done": done, "total": candidate_total, "path": path})
 
         # A same-size group consisting only of aliases to one file instance has no
@@ -346,5 +350,9 @@ def find_duplicate_groups(
                     note=" ".join(notes),
                 ))
 
+    for group in groups:
+        choice = select_duplicate_actions(group)
+        group.recommended_keep = choice["preserved"] or ""
+        group.recyclable_paths = choice["recyclable_clones"]
     groups.sort(key=lambda x: (x.reclaimable_bytes, x.total_logical_bytes), reverse=True)
     return groups, errors

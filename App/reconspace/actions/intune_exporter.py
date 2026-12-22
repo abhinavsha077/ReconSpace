@@ -1,12 +1,13 @@
 from __future__ import annotations
 
-import io
 import zipfile
 from pathlib import Path
-from typing import Any
+from typing import BinaryIO
+
+from .. import __version__
 
 
-def generate_detection_script(version: str = "1.5.0") -> str:
+def generate_detection_script(version: str = __version__) -> str:
     return f"""<#
 ReconSpace Proactive Remediation - Detection Script
 Exit 0 = Compliant (Target state already applied)
@@ -29,10 +30,10 @@ try {{
     }}
     $ramMB = [Math]::Round($installedBytes / 1MB, 0)
     if ($ramMB -ge 32768) {{
-        $target = '?:\\\\pagefile.sys'
+        $target = '?:\\pagefile.sys'
     }} else {{
         $max = if ($ramMB -lt 8192) {{ 8192 }} elseif ($ramMB -lt 16384) {{ 16384 }} else {{ 24576 }}
-        $target = "$($env:SystemDrive)\\\\pagefile.sys 4096 $max"
+        $target = "$($env:SystemDrive)\\pagefile.sys 4096 $max"
     }}
 
     $pf = @((Get-ItemProperty -LiteralPath $MmPath -Name PagingFiles -ErrorAction SilentlyContinue).PagingFiles)
@@ -52,7 +53,7 @@ try {{
 """
 
 
-def generate_remediation_script(version: str = "1.5.0") -> str:
+def generate_remediation_script(version: str = __version__) -> str:
     return f"""#Requires -RunAsAdministrator
 <#
 ReconSpace Proactive Remediation - Remediation Script
@@ -122,10 +123,10 @@ if ($installedKB -gt 0) {{
     $ramMB = [Math]::Round($installedKB / 1KB, 0)
     $mmPath = 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Memory Management'
     if ($ramMB -ge 32768) {{
-        $targetPf = '?:\\\\pagefile.sys'
+        $targetPf = '?:\\pagefile.sys'
     }} else {{
         $max = if ($ramMB -lt 8192) {{ 8192 }} elseif ($ramMB -lt 16384) {{ 16384 }} else {{ 24576 }}
-        $targetPf = "$($env:SystemDrive)\\\\pagefile.sys 4096 $max"
+        $targetPf = "$($env:SystemDrive)\\pagefile.sys 4096 $max"
     }}
     Invoke-Safely "Configure PageFile target" {{
         Set-RegValue $mmPath PagingFiles MultiString ([string[]]@($targetPf))
@@ -187,7 +188,7 @@ exit 0
 """
 
 
-def generate_deployment_guide(version: str = "1.5.0") -> str:
+def generate_deployment_guide(version: str = __version__) -> str:
     return f"""# ReconSpace Intune Proactive Remediation Guide (v{version})
 
 Deploying ReconSpace remediation across managed Microsoft Intune enterprise fleets:
@@ -209,10 +210,12 @@ Deploying ReconSpace remediation across managed Microsoft Intune enterprise flee
 """
 
 
-def export_intune_package(destination_zip_path: Path | str, version: str = "1.5.0") -> Path:
+def export_intune_package(destination_zip_path: Path | str | BinaryIO, version: str = __version__) -> Path | BinaryIO:
     """Generate and package Intune detection and remediation scripts into a zip archive."""
-    dest = Path(destination_zip_path)
-    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest = destination_zip_path
+    if isinstance(dest, (str, Path)):
+        dest = Path(dest)
+        dest.parent.mkdir(parents=True, exist_ok=True)
 
     det_script = generate_detection_script(version)
     rem_script = generate_remediation_script(version)

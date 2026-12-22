@@ -365,7 +365,7 @@ def build_system_findings(collectors: list[CollectorResult]) -> list[Finding]:
 
     cs_analysis = by_name.get("component_store_analysis")
     if cs_analysis and cs_analysis.ok and isinstance(cs_analysis.data, dict):
-        if cs_analysis.data.get("cleanup_recommended"):
+        if cs_analysis.data.get("cleanup_recommended") is True:
             reclaim_est = int(cs_analysis.data.get("backups_disabled_features_bytes") or 0)
             _append(findings, Finding(
                 title="Windows Component Store (WinSxS) cleanup recommended",
@@ -456,7 +456,8 @@ def build_system_findings(collectors: list[CollectorResult]) -> list[Finding]:
                 size_bytes=sz,
                 category="Redundant installers",
                 category_group="installers",
-                disposition="probably_safe_cleanup",
+                # Matched by name only, so a person should look before it goes.
+                disposition="manual_review",
                 risk="low",
                 confidence="medium",
                 why_it_exists=f"Installer executable for '{app}', which is already installed and registered on this PC.",
@@ -525,10 +526,11 @@ def build_system_findings(collectors: list[CollectorResult]) -> list[Finding]:
     if drive_media and drive_media.ok and isinstance(drive_media.data, dict):
         if drive_media.data.get("root_is_mechanical"):
             penalty = drive_media.data.get("root_seek_penalty_factor") or 4.0
-            speed = drive_media.data.get("root_spindle_speed") or 5400
-            root_d = drive_media.data.get("root_drive") or "T:"
+            speed = drive_media.data.get("root_spindle_speed")
+            spindle = f" ({speed} RPM)" if speed else ""
+            root_d = drive_media.data.get("root_drive") or "this drive"
             _append(findings, Finding(
-                title=f"Mechanical HDD ({speed} RPM) storage volume detected on {root_d}",
+                title=f"Mechanical HDD{spindle} detected on {root_d}",
                 path=str(root_d),
                 size_bytes=0,
                 category="Storage hardware performance",
@@ -536,7 +538,7 @@ def build_system_findings(collectors: list[CollectorResult]) -> list[Finding]:
                 disposition="informational",
                 risk="medium",
                 confidence="high",
-                why_it_exists=f"Drive {root_d} is a physical mechanical hard disk drive ({speed} RPM spindle).",
+                why_it_exists=f"Drive {root_d} is on a mechanical hard disk{spindle}.",
                 recommendation=f"High file counts (e.g., >50,000 files in build caches or temp folders) cause ~{penalty}x I/O head seek latency. Prioritize clearing high-file-count directories over simple byte recovery.",
                 removal_risk="Hardware characteristic; informational guidance for optimization.",
                 related_to=["hardware", "hdd", "seek penalty", "performance"],

@@ -3,13 +3,13 @@
 [![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-lightgrey.svg)](https://www.microsoft.com/windows)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-167%20passed-brightgreen.svg)](Source/qa/care-14-report.md)
+[![Tests](https://img.shields.io/badge/tests-378%20passed-brightgreen.svg)](Source/tests)
 [![Privacy](https://img.shields.io/badge/telemetry-0%25%20(local%20only)-blueviolet.svg)](SECURITY.md)
 [![Safety Model](https://img.shields.io/badge/safety-read--only%20core%20%2B%20reversible%20recycle%20bin-success.svg)](Source/SAFETY.md)
 
 **ReconSpace** is an advanced, transparent, and principled **Windows storage observatory, system audit, persistence, and developer-tooling reconnaissance suite**. It is designed for engineers, cybersecurity specialists, developers, and power users who need deep visibility into their machines without the risks of black-box "PC cleaners" or destructive registry wipers.
 
-Current runnable build: **1.4.0 Guided Care** — graphite, icy blue and mint; original 3D artwork and coordinated motion; focused module summaries, grouped item review, an evidence inspector, selection confirmation and a downloadable plan receipt. Technical tools remain under Advanced evidence. Cancelled scans preserve earlier review work. Run `run_reconspace.bat` from this directory. Close older app/server sessions first. Latest portable builds are in `Releases`; historical builds are recoverably archived under `Archives`. Researched interaction plan: [CARE_FLOW_PLAN.md](Source/CARE_FLOW_PLAN.md). This guided workflow exports review plans, not destructive actions.
+Current build: **1.7.0**. It adds **Apps & Startup** (choose what starts with Windows, uninstall apps and clear what they leave behind), a cleaning history, and much faster hard-disk audits when run as administrator. Run `run_reconspace.bat` from this directory, or use the portable build in `Releases`. Audits only read; changes happen only after you select items and confirm. See the [changelog](Source/CHANGELOG.md) and [safety rules](Source/SAFETY.md).
 
 ReconSpace synthesizes the guided ergonomics of modern system care tools with strict, forensic-grade engineering: **read-only observation by default, zero telemetry, non-overlapping reclaim math, deep developer context, and cryptographic execution safety**.
 
@@ -53,9 +53,9 @@ ReconSpace synthesizes the guided ergonomics of modern system care tools with st
 
 | Feature | ReconSpace | Typical "PC Cleaners" |
 |---|---|---|
-| **Core Architecture** | **100% Read-Only Core** | Aggressive background deletion |
-| **Telemetry & Network** | **Zero network requests**, loopback only | Continuous pingbacks & cloud analytics |
-| **Registry Modifications** | **None** (zero registry writes) | Dangerous automated key removal |
+| **Core Architecture** | **Read-only audit; changes only after you confirm** | Aggressive background deletion |
+| **Telemetry & Network** | **No telemetry.** Network is used only by winget checks and an AI provider you configure | Continuous pingbacks & cloud analytics |
+| **Registry Modifications** | **A short, fixed list, with exact undo** | Dangerous automated key removal |
 | **Reclaim Estimates** | **Conservative, non-overlapping math** | Inflated, duplicated numbers |
 | **Execution Safety** | **Reversible Recycle Bin (`FOF_ALLOWUNDO`)** | Permanent, unrecoverable file deletion |
 | **Privacy Redaction** | **Automatic redaction of paths, users & keys** | Unredacted log sharing |
@@ -72,6 +72,12 @@ run_reconspace.bat
 ```
 
 ### Option 2: Run via Python CLI
+See what can be cleaned, then clean it:
+```powershell
+python -m reconspace clean
+python -m reconspace clean --confirm
+```
+
 Start the local dashboard (binds strictly to `127.0.0.1` with a per-process token):
 ```powershell
 python -m reconspace serve
@@ -100,7 +106,7 @@ python -m reconspace export-html .\audit.json .\audit.html --redact
 Run AI Audit Advisor to get intelligent recommendations from an audit report:
 ```powershell
 # Using OpenAI, Anthropic, Gemini, or local Ollama:
-python -m reconspace ai-review .\audit.json --provider openai --model gpt-4o-mini
+python -m reconspace ai-review .\audit.json --provider openai --model gpt-6-luna
 # Or with local Ollama (100% private, zero external network):
 python -m reconspace ai-review .\audit.json --provider ollama --model llama3.2 --out ai_advice.md
 ```
@@ -108,7 +114,7 @@ python -m reconspace ai-review .\audit.json --provider ollama --model llama3.2 -
 ### Option 3: Standalone Portable Application
 Run the single-file zero-dependency package directly:
 ```powershell
-python Releases\ReconSpace-v1.3.pyz
+python Releases\ReconSpace-v1.7.pyz
 ```
 
 ---
@@ -120,16 +126,19 @@ python Releases\ReconSpace-v1.3.pyz
 ├── Source/                    # Full development source tree
 │   ├── reconspace/            # Core Python modules & collectors
 │   │   ├── ai_advisor.py      # AI review engine (OpenAI, Anthropic, Gemini, Ollama)
+│   │   ├── apps.py            # Uninstall apps and find leftovers
 │   │   ├── classify.py        # Finding classification & priority scoring
 │   │   ├── engine.py          # Scan orchestrator & phase pipeline
+│   │   ├── mft.py             # Fast hard-disk scan from the NTFS file table
 │   │   ├── ntfs.py            # Win32 NTFS & MFT metadata collection
 │   │   ├── ownership.py       # Application ownership & footprint graph
 │   │   ├── privacy.py         # Best-effort privacy & secret redaction
 │   │   ├── query.py           # Report query parser & evaluator
 │   │   ├── runner.py          # Cryptographic plan verification & safe execution
+│   │   ├── startup.py         # Startup manager
 │   │   ├── webapp.py          # Local dashboard server & telemetry UI
 │   │   └── windows_collectors.py # Win32/CIM/Registry collectors
-│   ├── tests/                 # Complete automated test suite (158 tests)
+│   ├── tests/                 # Complete automated test suite
 │   ├── schemas/               # JSON Schema specifications for reports & rule packs
 │   ├── examples/              # Custom rule pack and query syntax examples
 │   ├── build_portable_pyz.py  # Portable single-file package builder
@@ -154,7 +163,7 @@ cd Source
 python -m pytest tests
 ```
 
-**Current Suite Status:** `158 passed in ~25s` (0 failures, 0 warnings).
+**Current suite status:** 378 passed in about 90 seconds on Windows 11.
 
 To verify the cryptographic integrity of the release manifest:
 ```powershell

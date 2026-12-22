@@ -9,7 +9,7 @@ name matching, and every inferred relation carries a confidence explanation.
 
 import os
 import re
-from typing import Any, Iterable
+from typing import Any, Callable, Iterable
 
 from .models import (
     ApplicationFootprintRecord,
@@ -126,10 +126,8 @@ def build_application_footprints(
         size = int(raw_size)
         if size <= 0:
             continue
-        normalized = _norm(path)
-        if not normalized:
-            continue
-        if any(_is_descendant_or_same(normalized, root) for root in data_roots):
+        normalized = os.path.normcase(path)
+        if normalized.startswith(tuple(data_roots)) and any(_is_descendant_or_same(normalized, root) for root in data_roots):
             cand = (path, normalized, size)
             for seg in _path_segments(normalized):
                 token_to_dir_candidates[seg].append(cand)
@@ -330,9 +328,10 @@ def find_orphaned_application_leftovers(
             "name": os.path.basename(path),
             "size_bytes": size,
             "root_path": matching_root,
-            "disposition": "probably_safe_cleanup",
-            "risk": "low",
-            "confidence": "medium",
+            # A name mismatch is a hint, not proof: portable apps also live here.
+            "disposition": "manual_review",
+            "risk": "medium",
+            "confidence": "low",
             "reason": f"Orphaned residual storage under {os.path.basename(matching_root)} with no corresponding installed application.",
         })
 

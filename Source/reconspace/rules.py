@@ -214,6 +214,7 @@ BUILTIN_RULE_PACK: dict[str, Any] = {
             "title": "Flutter build intermediate artifacts",
             "scope": "directory",
             "match": {"segments_any": ["build"]},
+            "exclude_contains_any": ["\\pub\\cache\\", "\\.pub-cache\\"],
             "require_ancestor_marker_any": ["pubspec.yaml"],
             "min_size_bytes": 64 * MiB,
             "category": "Developer build/cache data",
@@ -278,7 +279,8 @@ BUILTIN_RULE_PACK: dict[str, Any] = {
             "id": "ai-agent-cache",
             "title": "AI agent and developer tool cache",
             "scope": "directory",
-            "match": {"path_contains_any": [".claude\\cache", ".cache\\huggingface", "cursor-updater", ".ollama\\models\\manifests", "cursor\\user\\workspacestorage"]},
+            # Never list model weights, Ollama manifests or Cursor workspaceStorage (chat history) here.
+            "match": {"path_contains_any": [".claude\\cache", "cursor-updater"]},
             "min_size_bytes": 10 * MiB,
             "category": "AI tool caches",
             "disposition": "probably_safe_cleanup",
@@ -294,7 +296,7 @@ BUILTIN_RULE_PACK: dict[str, Any] = {
             "id": "rust-cargo-build-cache",
             "title": "Rust Cargo project build cache",
             "scope": "directory",
-            "match": {"segments_any": ["target", ".cargo"]},
+            "match": {"segments_any": ["target"]},
             "require_ancestor_marker_any": ["Cargo.toml", "Cargo.lock"],
             "min_size_bytes": 64 * MiB,
             "category": "Developer build/cache data",
@@ -570,7 +572,9 @@ def _matches(
         if observed is None:
             observed = _ancestor_markers(path, marker_lookup)
             marker_cache[key] = observed
-        if not (observed & required):
+        # Markers such as ".csproj" are file types, so they match by ending.
+        suffixes = tuple(x for x in required if x.startswith(".") and x not in observed)
+        if not (observed & required) and not (suffixes and any(name.endswith(suffixes) for name in observed)):
             return False
     return True
 

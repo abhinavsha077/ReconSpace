@@ -7,6 +7,7 @@ Always creates a .reg backup prior to mutating any registry key.
 
 from __future__ import annotations
 
+import json
 import os
 import sys
 import time
@@ -15,19 +16,9 @@ from typing import Any
 IS_WINDOWS = sys.platform == "win32"
 
 if IS_WINDOWS:
-    import ctypes
-    from ctypes import wintypes
     import winreg
-
-    advapi32 = ctypes.windll.advapi32
-    KEY_SET_VALUE = 0x0002
-    REG_DWORD_CONST = 4
-    REG_SZ_CONST = 1
 else:
-    ctypes = None  # type: ignore
     winreg = None  # type: ignore
-    advapi32 = None  # type: ignore
-    wintypes = None  # type: ignore
 
 HIVE_MAP = {
     "HKCU": 0x80000001,  # winreg.HKEY_CURRENT_USER
@@ -176,59 +167,17 @@ def _read_reg_value(hive: str, path: str, name: str) -> Any | None:
 
 
 def _write_registry_value(hive: str, path: str, name: str, reg_type: str, target_val: Any) -> tuple[bool, str]:
-    """Write registry value using Win32 advapi32 APIs to avoid destructive python bindings."""
-    if not IS_WINDOWS or not advapi32:
+    if not IS_WINDOWS or not winreg:
         return False, "Registry write requires Windows."
-
-    hkey_root = _get_hive_constant(hive)
-    hkey = wintypes.HANDLE()
-
-    res = advapi32.RegCreateKeyExW(
-        hkey_root,
-        path,
-        0,
-        None,
-        0,
-        KEY_SET_VALUE,
-        None,
-        ctypes.byref(hkey),
-        None,
-    )
-    if res != 0:
-        if res == 5:
-            return False, f"Permission denied for {hive}\\{path}. Administrator rights required."
-        return False, f"Failed to access registry path ({res})"
-
+    kind, value = (winreg.REG_DWORD, int(target_val)) if reg_type == "REG_DWORD" else (winreg.REG_SZ, str(target_val))
     try:
-        if reg_type == "REG_DWORD":
-            val_dw = wintypes.DWORD(int(target_val))
-            set_res = advapi32.RegSetValueExW(
-                hkey,
-                name,
-                0,
-                REG_DWORD_CONST,
-                ctypes.byref(val_dw),
-                ctypes.sizeof(val_dw),
-            )
-        else:
-            val_str = str(target_val)
-            buf = ctypes.create_unicode_buffer(val_str)
-            set_res = advapi32.RegSetValueExW(
-                hkey,
-                name,
-                0,
-                REG_SZ_CONST,
-                buf,
-                (len(val_str) + 1) * 2,
-            )
-
-        if set_res != 0:
-            if set_res == 5:
-                return False, f"Permission denied for {hive}\\{path}\\{name}."
-            return False, f"RegSetValue error ({set_res})"
-        return True, ""
-    finally:
-        advapi32.RegCloseKey(hkey)
+        with winreg.CreateKeyEx(_get_hive_constant(hive), path, 0, winreg.KEY_SET_VALUE) as key:
+            winreg.SetValueEx(key, name, 0, kind, value)
+    except PermissionError:
+        return False, f"Permission denied for {hive}\\{path}. Administrator rights required."
+    except OSError as exc:
+        return False, f"Could not write {hive}\\{path}\\{name}: {exc}"
+    return True, ""
 
 
 def get_tweak_status(tweak_id: str) -> dict[str, Any] | None:
@@ -290,8 +239,10 @@ def create_registry_backup(tweak: dict[str, Any], backup_dir: str | None = None)
     file_path = os.path.join(backup_dir, f"debloat_backup_{tweak['id']}_{timestamp}.reg")
 
     lines = ["Windows Registry Editor Version 5.00", ""]
+    snapshot: list[dict[str, Any]] = []
     for k in tweak["keys"]:
         current_val = _read_reg_value(k["hive"], k["path"], k["name"])
+        snapshot.append({"hive": k["hive"], "path": k["path"], "name": k["name"], "value": current_val})
         hive_full = "HKEY_CURRENT_USER" if k["hive"] == "HKCU" else "HKEY_LOCAL_MACHINE"
         lines.append(f"[{hive_full}\\{k['path']}]")
         if current_val is not None:
@@ -303,10 +254,48 @@ def create_registry_backup(tweak: dict[str, Any], backup_dir: str | None = None)
             lines.append(f'"{k["name"]}"=-')
         lines.append("")
 
-    with open(file_path, "w", encoding="utf-8") as f:
+    # newline="" keeps the explicit CRLFs; text mode would double the carriage returns and
+    # regedit would refuse the file.
+    with open(file_path, "w", encoding="utf-8", newline="") as f:
         f.write("\r\n".join(lines))
+    state_path = _state_path(tweak["id"], backup_dir)
+    if not os.path.exists(state_path):  # keep the original state if a tweak is applied twice
+        with open(state_path, "w", encoding="utf-8") as f:
+            json.dump(snapshot, f, indent=2)
 
     return file_path
+
+
+def _state_path(tweak_id: str, backup_dir: str | None = None) -> str:
+    folder = backup_dir or os.path.join(os.environ.get("LOCALAPPDATA", "."), "ReconSpace", "backups")
+    return os.path.join(folder, f"debloat_original_{tweak_id}.json")
+
+
+def _original_values(tweak: dict[str, Any]) -> list[Any]:
+    """Values from before the tweak was applied; None means the value did not exist."""
+    try:
+        with open(_state_path(tweak["id"]), encoding="utf-8") as f:
+            saved = {(row["hive"], row["path"], row["name"]): row["value"] for row in json.load(f)}
+    except (OSError, ValueError, KeyError, TypeError):
+        saved = {}
+    # With no record, Windows' own default for these values is "not set".
+    values = [saved.get((k["hive"], k["path"], k["name"])) for k in tweak["keys"]]
+    return [None if value == k["stripped_value"] else value for value, k in zip(values, tweak["keys"])]
+
+
+def _restore_value(key: dict[str, Any], value: Any) -> tuple[bool, str]:
+    if value is not None:
+        return _write_registry_value(key["hive"], key["path"], key["name"], key["type"], value)
+    try:
+        with winreg.OpenKey(_get_hive_constant(key["hive"]), key["path"], 0, winreg.KEY_SET_VALUE) as handle:
+            winreg.DeleteValue(handle, key["name"])
+    except FileNotFoundError:
+        pass
+    except OSError as exc:
+        if getattr(exc, "winerror", None) == 5:
+            return False, f"Permission denied for {key['hive']}\\{key['path']}. Administrator rights required."
+        return False, f"Could not restore {key['name']}: {exc}"
+    return True, ""
 
 
 def apply_debloat_tweak(tweak_id: str, enable: bool) -> tuple[bool, str]:
@@ -319,28 +308,35 @@ def apply_debloat_tweak(tweak_id: str, enable: bool) -> tuple[bool, str]:
     if not tweak:
         return False, f"Unknown tweak: {tweak_id}"
 
-    if not IS_WINDOWS or not advapi32:
+    if not IS_WINDOWS or not winreg:
         return False, "Debloat tweaks require a Windows operating system."
 
+    if not enable:
+        errors = [err for k, value in zip(tweak["keys"], _original_values(tweak)) for ok, err in [_restore_value(k, value)] if not ok]
+        if errors:
+            return False, "; ".join(dict.fromkeys(errors))
+        try:
+            os.remove(_state_path(tweak_id))
+        except OSError:
+            pass
+        return True, f"Tweak '{tweak['title']}' restored to how it was before."
+
     # Backup before any changes
+    before = [_read_reg_value(k["hive"], k["path"], k["name"]) for k in tweak["keys"]]
     try:
         backup_file = create_registry_backup(tweak)
     except Exception as exc:
         return False, f"Failed to create registry backup point: {exc}"
 
-    errors = []
-
-    for k in tweak["keys"]:
-        target_val = k["stripped_value"] if enable else k["default_value"]
-        ok, err = _write_registry_value(k["hive"], k["path"], k["name"], k["type"], target_val)
+    for index, k in enumerate(tweak["keys"]):
+        ok, err = _write_registry_value(k["hive"], k["path"], k["name"], k["type"], k["stripped_value"])
         if not ok:
-            errors.append(err)
+            # All or nothing: put back what this attempt already changed.
+            for done, value in zip(tweak["keys"][:index], before):
+                _restore_value(done, value)
+            return False, err
 
-    if errors:
-        return False, "; ".join(errors)
-
-    action_label = "applied (stripped)" if enable else "restored (Windows default)"
-    return True, f"Tweak '{tweak['title']}' {action_label}. Backup saved to: {os.path.basename(backup_file)}"
+    return True, f"Tweak '{tweak['title']}' applied. Backup saved to: {os.path.basename(backup_file)}"
 
 
 def generate_powershell_recipe(tweak_id: str, enable: bool) -> str:

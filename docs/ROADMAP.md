@@ -87,3 +87,5 @@
 | **Phase 2** | App Caches + Interactive Disk Tree | Browser/Electron/Dev cache clearing, hierarchical disk tree | **Complete (231 tests pass)** |
 | **Phase 3** | ReviOS / WinUtil Debloat Hub | Telemetry stripping, ad disabling, 1-click registry rollback | **Complete (239 tests pass)** |
 | **Phase 4** | CleanMyMac System Maintenance | RAM flush, DNS flush, DISM/SFC health repairs, interactive cards | **Complete (248 tests pass)** |
+| **Phase 5** (1.6) | Repair and speed | Quick Clean, working Optimizer/Benchmark screens, exact undo, parallel scans | **Complete** |
+| **Phase 6** (1.7) | Apps & Startup | Startup manager, uninstaller with leftovers, history, NTFS file-table scan | **Complete; file-table scan not yet run on a real drive** |

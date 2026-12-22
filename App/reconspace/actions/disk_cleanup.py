@@ -3,11 +3,10 @@ from __future__ import annotations
 import os
 import subprocess
 import time
-from pathlib import Path
 from typing import Any
 
 from .base import ActionPlanItem, ActionResult, ActionStatus, ActionType
-from ..runner import is_system_protected_path, safe_recycle_path
+from ..runner import clean_path
 
 
 def is_office_file_cache_protected(path: str) -> bool:
@@ -26,7 +25,6 @@ def is_office_file_cache_protected(path: str) -> bool:
 def get_safe_disk_cleanup_targets() -> list[dict[str, Any]]:
     """Enumerate safe system cache and log targets."""
     sys_root = os.environ.get("SystemRoot", "C:\\Windows")
-    user_prof = os.environ.get("USERPROFILE", "")
     local_app_data = os.environ.get("LOCALAPPDATA", "")
 
     targets = []
@@ -91,6 +89,7 @@ def execute_dism_cleanup(item: ActionPlanItem, dry_run: bool = False) -> ActionR
             capture_output=True,
             text=True,
             timeout=1800,  # 30 minute timeout guard
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         if res.returncode == 0:
             return ActionResult(
@@ -125,64 +124,26 @@ def execute_dism_cleanup(item: ActionPlanItem, dry_run: bool = False) -> ActionR
         )
 
 
+_CLEAN_STATUS = {
+    "SIMULATED_RECYCLE": ActionStatus.SUCCESS,
+    "SUCCESS_RECYCLED": ActionStatus.SUCCESS,
+    "SKIPPED_NOT_FOUND": ActionStatus.SKIPPED_ALREADY_CONFIGURED,
+    "SKIPPED_IN_USE": ActionStatus.SKIPPED_ALREADY_CONFIGURED,
+    "SKIPPED_ACTIVE_PROCESS": ActionStatus.SKIPPED_PROTECTED,
+    "REJECTED_PROTECTED_PATH": ActionStatus.REJECTED_SAFETY_POLICY,
+}
+
+
 def execute_cache_cleanup(item: ActionPlanItem, dry_run: bool = False) -> ActionResult:
-    """Safely clean an approved cache target using safe_recycle_path."""
-    target_path = item.target
-
-    # Safety Gate 1: Office File Cache Protection
-    if is_office_file_cache_protected(target_path):
-        return ActionResult(
-            item_id=item.id,
-            status=ActionStatus.REJECTED_SAFETY_POLICY,
-            target=target_path,
-            message="Target is part of OfficeFileCache and is strictly protected against deletion.",
-            timestamp=time.time(),
-        )
-
-    # Safety Gate 2: System directory protection
-    if is_system_protected_path(target_path):
-        return ActionResult(
-            item_id=item.id,
-            status=ActionStatus.REJECTED_SAFETY_POLICY,
-            target=target_path,
-            message="Target path matches Windows system protection invariants.",
-            timestamp=time.time(),
-        )
-
-    if not os.path.exists(target_path):
-        return ActionResult(
-            item_id=item.id,
-            status=ActionStatus.SKIPPED_ALREADY_CONFIGURED,
-            target=target_path,
-            message="Target path does not exist on disk.",
-            timestamp=time.time(),
-        )
-
-    if dry_run:
-        return ActionResult(
-            item_id=item.id,
-            status=ActionStatus.SUCCESS,
-            target=target_path,
-            message="Dry run: target cache files would be safely moved to Windows Recycle Bin.",
-            timestamp=time.time(),
-        )
-
-    success, msg = safe_recycle_path(target_path)
-    if success:
-        return ActionResult(
-            item_id=item.id,
-            status=ActionStatus.SUCCESS,
-            target=target_path,
-            message=msg,
-            timestamp=time.time(),
-        )
-    return ActionResult(
-        item_id=item.id,
-        status=ActionStatus.FAILED,
-        target=target_path,
-        message=f"Cleanup failed: {msg}",
-        timestamp=time.time(),
-    )
+    """Recycle an approved cache target through the shared cleanup safety checks."""
+    if is_office_file_cache_protected(item.target):
+        status = ActionStatus.REJECTED_SAFETY_POLICY
+        message = "Target is part of OfficeFileCache and is strictly protected against deletion."
+    else:
+        outcome = clean_path(item.target, dry_run=dry_run)
+        status = _CLEAN_STATUS.get(outcome["status"], ActionStatus.FAILED)
+        message = outcome["detail"]
+    return ActionResult(item_id=item.id, status=status, target=item.target, message=message, timestamp=time.time())
 
 
 class DiskCleanupEngine:
@@ -196,10 +157,10 @@ class DiskCleanupEngine:
             action_type=ActionType.DISM_CLEANUP,
             category="disk_cleanup",
             title="Clean Superseded Windows Updates (DISM Component Store)",
-            description="Removes superseded update packages and recovers multiple gigabytes of disk space safely.",
+            description="Asks Windows to remove superseded update files. Can take up to 30 minutes, and updates it covers can no longer be uninstalled.",
             target="Dism.exe /Online /Cleanup-Image /StartComponentCleanup",
             desired_state={"action": "StartComponentCleanup"},
-            estimated_benefit="Recovers 1-5 GB of disk space from superseded OS update components.",
+            estimated_benefit="Often frees 1-5 GB of permanent space on the system drive.",
             requires_elevation=True,
         ))
 
@@ -215,7 +176,7 @@ class DiskCleanupEngine:
                 target=t["path"],
                 desired_state={"action": "safe_recycle"},
                 estimated_benefit="Recovers disk space from old diagnostics and logs.",
-                requires_elevation=True,
+                requires_elevation=t["id"] != "CLEANUP-CRASH-DUMPS",
             ))
 
         # 3. Browser shader and code caches (strictly preserving logins and history)

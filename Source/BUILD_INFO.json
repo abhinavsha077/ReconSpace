@@ -1,16 +1,14 @@
 {
   "product": "ReconSpace",
-  "version": "1.4.0",
+  "version": "1.7.0",
   "report_schema_version": 4,
-  "release_date": "2026-10-08",
-  "ui_build": "2026-10-08-v1.4.0-guided-care",
-  "safety_model": "READ_ONLY_RECONNAISSANCE_SAFE_RECYCLE_EXECUTOR",
+  "release_date": "2026-12-13",
+  "ui_build": "2026-12-13-v1.7.0-apps-startup",
+  "safety_model": "READ_ONLY_AUDIT_CONFIRMED_REVERSIBLE_ACTIONS",
   "minimum_python": "3.11",
   "runtime_dependencies": [],
   "automated_tests": {
-    "unittest": 167,
-    "pytest": null,
-    "branch_coverage_percent_build_host": 68
+    "pytest": 378
   },
   "synthetic_acceptance": {
     "files": 2520,

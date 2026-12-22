@@ -3,10 +3,14 @@ import unittest
 from pathlib import Path
 
 
+# The only modules allowed to change the PC. Everything else in the package must stay read-only.
+MUTATING_MODULES = {"runner.py", "debloat.py", "maintenance.py", "startup.py", "apps.py"}
+
+
 class SafetyRegressionTests(unittest.TestCase):
     def test_no_destructive_apis_in_scanner_package(self):
         root = Path(__file__).resolve().parents[1] / "reconspace"
-        source = "\n".join(p.read_text(encoding="utf-8") for p in root.glob("*.py"))
+        source = "\n".join(p.read_text(encoding="utf-8") for p in root.glob("*.py") if p.name not in MUTATING_MODULES)
         banned_patterns = {
             r"\bos\.remove\s*\(": "os.remove",
             r"\bos\.unlink\s*\(": "os.unlink",

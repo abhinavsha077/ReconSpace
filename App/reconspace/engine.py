@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import ntpath
 import os
+import threading
+from concurrent.futures import Future
 from dataclasses import dataclass
 from typing import Callable
 
@@ -21,9 +23,12 @@ from .ownership import build_application_footprints, protect_active_process_path
 from .reclaim import build_reclaim_summary
 from .rules import apply_keep_policy, evaluate_rule_packs, load_rule_packs
 from .scanner import ScanCancelled, ScanConfig, scan_filesystem
+from .storage_correlations import StorageIndex
+from .storage_media import is_mechanical
 from .security_insights import build_binary_and_acl_findings, build_protection_findings, build_storage_health_findings
 from .system_insights import build_system_findings
 from .windows_collectors import (
+    HostInventory,
     basic_platform_info,
     collect_binary_trust,
     collect_installed_applications,
@@ -34,6 +39,7 @@ from .windows_collectors import (
     collect_scheduled_tasks,
     collect_services,
     collect_startup_items,
+    start_host_inventory,
 )
 
 ProgressCallback = Callable[[dict], None]
@@ -193,6 +199,20 @@ def _acl_targets(inventory, findings, applications, limit: int = 60) -> list[str
     return output
 
 
+def side_task(function: Callable, **arguments) -> Future:
+    """Run one collector on its own thread. Daemon, so a cancelled audit never blocks exit."""
+    future: Future = Future()
+
+    def run() -> None:
+        try:
+            future.set_result(function(**arguments))
+        except BaseException as exc:
+            future.set_exception(exc)
+
+    threading.Thread(target=run, daemon=True, name=f"reconspace-{getattr(function, '__name__', 'task')}").start()
+    return future
+
+
 def _collector_data(collectors: list[CollectorResult], name: str, default):
     row = next((item for item in collectors if item.name == name), None)
     return row.data if row and row.ok else default
@@ -231,6 +251,30 @@ def run_audit(
     metadata_candidate_min = min(profile_candidate_min, max(retention_floor, requested_file_rule_min))
     file_rule_floor_applied = bool(file_rule_mins and requested_file_rule_min < retention_floor)
     emit({"phase": "starting", "root": config.root, "profile": eff["profile"]})
+    # Windows checks mostly wait on other programs, so let them run during the disk scan.
+    # Not when Windows itself is on a hard disk: both would fight over the same disk head.
+    host_inventory = None
+    if eff["deep_windows_inventory"] and os.name == "nt" and not is_mechanical(os.environ.get("SystemDrive", "C:") + "\\"):
+        host_inventory = start_host_inventory(config.root, eff["profile"])
+        host_inventory.services = side_task(collect_services)
+        host_inventory.tasks = side_task(collect_scheduled_tasks)
+    try:
+        return _run_audit(config, eff, packs, metadata_candidate_min, {
+            "effective_min_bytes": metadata_candidate_min,
+            "profile_default_min_bytes": profile_candidate_min,
+            "lowest_file_rule_min_bytes": requested_file_rule_min if file_rule_mins else None,
+            "minimum_floor_bytes": retention_floor,
+            "floor_applied": file_rule_floor_applied,
+        }, host_inventory, emit, check_cancel, cancel)
+    finally:
+        if host_inventory:
+            host_inventory.stop()
+
+
+def _run_audit(
+    config: AuditConfig, eff: dict, packs: list, metadata_candidate_min: int, retention_info: dict,
+    host_inventory: HostInventory | None, emit: ProgressCallback, check_cancel: Callable[[], None], cancel: CancelCallback | None,
+) -> ScanReport:
     inventory = scan_filesystem(
         ScanConfig(
             root=config.root,
@@ -262,6 +306,12 @@ def run_audit(
     check_cancel()
 
     emit({"phase": "applications"})
+    # These start now and are collected below, in the same order as before.
+    services_task = tasks_task = None
+    if eff["deep_windows_inventory"]:
+        services_task = host_inventory.services if host_inventory else side_task(collect_services)
+        tasks_task = host_inventory.tasks if host_inventory else side_task(collect_scheduled_tasks)
+    process_task = side_task(collect_process_records, include_owner=eff["profile"] in {"deep", "forensics"}) if eff["collect_processes"] else None
     apps, app_results = collect_installed_applications(inventory.directory_sizes)
     check_cancel()
     classify_applications(apps)
@@ -286,10 +336,10 @@ def run_audit(
 
     if eff["deep_windows_inventory"]:
         emit({"phase": "windows_deep_inventory", "detail": "Auditing Windows background services..."})
-        services, service_result = collect_services()
+        services, service_result = services_task.result()
         check_cancel()
         emit({"phase": "windows_deep_inventory", "detail": "Auditing scheduled tasks..."})
-        scheduled_tasks, task_result = collect_scheduled_tasks()
+        scheduled_tasks, task_result = tasks_task.result()
         check_cancel()
         collectors.extend([service_result, task_result])
         classify_services_and_tasks(services, scheduled_tasks)
@@ -301,13 +351,15 @@ def run_audit(
                 progress=emit,
                 installed_apps=apps,
                 directory_sizes=inventory.directory_sizes,
+                index=StorageIndex.from_inventory(inventory),
+                started=host_inventory,
             )
         )
         check_cancel()
 
     if eff["collect_processes"]:
         emit({"phase": "process_context", "detail": "Analyzing active processes and ownership..."})
-        processes, process_result = collect_process_records(include_owner=eff["profile"] in {"deep", "forensics"})
+        processes, process_result = process_task.result()
         check_cancel()
         collectors.append(process_result)
 
@@ -322,11 +374,7 @@ def run_audit(
     rule_findings, rule_pack_info = evaluate_rule_packs(inventory, packs)
     check_cancel()
     rule_pack_info["file_candidate_retention"] = {
-        "effective_min_bytes": metadata_candidate_min,
-        "profile_default_min_bytes": profile_candidate_min,
-        "lowest_file_rule_min_bytes": requested_file_rule_min if file_rule_mins else None,
-        "minimum_floor_bytes": retention_floor,
-        "floor_applied": file_rule_floor_applied,
+        **retention_info,
         "eligible_files_seen": inventory.stats.metadata_candidate_files_seen,
         "files_retained": inventory.stats.metadata_candidate_files_retained,
         "files_omitted_by_bound": inventory.stats.metadata_candidate_files_omitted,
@@ -428,7 +476,7 @@ def run_audit(
     ])
 
     notes = [
-        "READ-ONLY audit engine: ReconSpace has no delete, uninstall, registry-write, service-change, task-change, compression, move, permission-change or cleanup-execution endpoint.",
+        "This audit only read metadata and file contents. Cleanup and optimization are separate steps that run only when you choose items and confirm.",
         "Declarative rule packs inspect scan metadata only. They cannot execute code, commands or cleanup actions.",
         "Keep/protected paths remain visible for analysis, but matching reclaimable amounts are zeroed and safe-clean labels are downgraded.",
         "Reparse directories/junctions are not followed. Reparse regular files are counted from metadata but are not content-read by duplicate hashing, avoiding cloud-placeholder hydration and linked-tree loops.",
@@ -442,7 +490,7 @@ def run_audit(
         "Access-denied paths are reported rather than bypassed or permission-modified. Running manually elevated can improve visibility without changing ACLs.",
         "Age uses filesystem timestamps as a heuristic; it does not prove that data is unused.",
     ]
-    if file_rule_floor_applied:
+    if retention_info["floor_applied"]:
         notes.append(
             "At least one file rule requested a threshold below 1 MiB. ReconSpace applied a 1 MiB bounded-retention floor to avoid retaining millions of small-file records; such a rule may have incomplete coverage below that floor."
         )

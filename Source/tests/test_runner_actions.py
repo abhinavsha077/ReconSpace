@@ -15,7 +15,9 @@ def test_system_protection_invariants():
     assert is_system_protected_path("C:\\Windows")
     assert is_system_protected_path("C:\\Program Files")
     assert is_system_protected_path("C:\\ProgramData\\Microsoft")
-    assert not is_system_protected_path("C:\\Users\\user\\AppData\\Local\\D3DSCache")
+    assert not is_system_protected_path(os.path.join(os.environ["LOCALAPPDATA"], "D3DSCache"))
+    # Another account's files are never ours to clean.
+    assert is_system_protected_path("C:\\Users\\someone-else\\AppData\\Local\\D3DSCache")
 
 
 def test_execute_action_pipeline_dry_run():

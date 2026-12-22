@@ -5,7 +5,6 @@ import os
 import re
 import time
 from collections import defaultdict
-from pathlib import Path
 
 from .models import ApplicationRecord, DuplicateGroup, Finding, ProjectArtifactRecord, ScheduledTaskRecord, ServiceRecord, StartupRecord
 from .scanner import ScanInventory
@@ -421,7 +420,6 @@ def build_findings(
     findings: list[Finding] = []
     lookup = _folder_lookup(inventory)
 
-    user = os.environ.get("USERPROFILE", "")
     local = os.environ.get("LOCALAPPDATA", "")
     roaming = os.environ.get("APPDATA", "")
     scan_root = inventory.stats.root
@@ -971,6 +969,26 @@ def normalize_findings(findings: list[Finding]) -> list[Finding]:
         old = unique.get(key)
         if old is None or f.size_bytes > old.size_bytes:
             unique[key] = f
+
+    # Several detectors can recognise the same folder. Show it once, with the most specific
+    # name and the most cautious advice any of them gave.
+    actionable: dict[str, Finding] = {}
+    for key, f in list(unique.items()):
+        scope = str((f.evidence or {}).get("scope_type") or "")
+        if f.disposition not in {"probably_safe_cleanup", "manual_review"} or scope == "platform" or not re.match(r"^(?:[a-zA-Z]:[\\/]|/)", f.path or ""):
+            continue
+        other = actionable.get(key[1])
+        if other is None:
+            actionable[key[1]] = f
+            continue
+        specific = {"Application caches": 2, "Application/browser cache": 0, "Development/application cache": 1}
+        keep, drop = sorted((f, other), key=lambda x: (specific.get(x.category, 1), x.priority_score), reverse=True)
+        if "manual_review" in (keep.disposition, drop.disposition) and keep.disposition != "manual_review":
+            keep.disposition = "manual_review"
+            keep.priority_score = _priority(keep)
+        keep.estimated_reclaimable_bytes = min(keep.estimated_reclaimable_bytes, drop.estimated_reclaimable_bytes) if drop.evidence.get("protected_by_keep_path") else keep.estimated_reclaimable_bytes
+        actionable[key[1]] = keep
+        unique = {k: v for k, v in unique.items() if v is not drop}
 
     ranked = list(unique.values())
     disposition_rank = {

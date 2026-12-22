@@ -1,3 +1,5 @@
+import threading
+import time
 import argparse
 import json
 import tempfile
@@ -38,13 +40,26 @@ class CancellationTests(unittest.TestCase):
     def test_optional_inventory_stops_between_collectors(self):
         from reconspace import windows_collectors as wc
 
-        checks = iter((False, True))
         with mock.patch.object(wc, "IS_WINDOWS", True), mock.patch.object(
             wc, "_powershell_json", return_value=CollectorResult("one", True, {})
-        ) as powershell:
-            rows = wc.collect_optional_system_inventory(cancel=lambda: next(checks, True))
-        self.assertEqual(len(rows), 1)
-        powershell.assert_called_once()
+        ), mock.patch.object(wc, "_run_read_only", return_value=CollectorResult("one", True, "")):
+            inventory = wc.HostInventory(workers=1)
+            started, release = threading.Event(), threading.Event()
+            ran = []
+
+            def slow():
+                started.set()
+                release.wait(5)
+                return CollectorResult("slow", True)
+
+            inventory.add("slow", slow)
+            inventory.add("never", lambda: ran.append(1))
+            started.wait(5)
+            rows = inventory.wait(cancel=lambda: True)
+            release.set()
+            time.sleep(0.1)
+        self.assertEqual(rows, [])
+        self.assertEqual(ran, [])
 
 
 class ReportBoundaryTests(unittest.TestCase):

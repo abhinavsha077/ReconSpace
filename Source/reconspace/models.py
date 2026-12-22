@@ -80,6 +80,8 @@ class DuplicateGroup:
     allocated_bytes_total: int | None = None
     reclaimable_basis: str = "logical"
     note: str = ""
+    recommended_keep: str = ""
+    recyclable_paths: list[str] = field(default_factory=list)
 
 
 @dataclass(slots=True)
@@ -263,6 +265,7 @@ class ScanStats:
     metadata_candidate_files_retained: int = 0
     metadata_candidate_files_omitted: int = 0
     scan_rate_files_per_second: float = 0.0
+    scan_method: str = "folders"
 
 
 @dataclass(slots=True)

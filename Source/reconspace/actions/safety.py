@@ -3,6 +3,7 @@ from __future__ import annotations
 import ctypes
 import os
 import subprocess
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -36,10 +37,10 @@ def get_battery_status() -> dict[str, Any]:
 
     class SYSTEM_POWER_STATUS(ctypes.Structure):
         _fields_ = [
-            ("ACLineStatus", ctypes.c_byte),
-            ("BatteryFlag", ctypes.c_byte),
-            ("BatteryLifePercent", ctypes.c_byte),
-            ("SystemStatusFlag", ctypes.c_byte),
+            ("ACLineStatus", ctypes.c_ubyte),
+            ("BatteryFlag", ctypes.c_ubyte),
+            ("BatteryLifePercent", ctypes.c_ubyte),
+            ("SystemStatusFlag", ctypes.c_ubyte),
             ("BatteryLifeTime", ctypes.c_ulong),
             ("BatteryFullLifeTime", ctypes.c_ulong),
         ]
@@ -50,9 +51,11 @@ def get_battery_status() -> dict[str, Any]:
         if res:
             ac_online = status.ACLineStatus == 1
             percent = int(status.BatteryLifePercent)
-            has_battery = status.BatteryFlag != 128 and status.BatteryFlag != 255
+            # 128 = no system battery, 255 = status unknown.
+            has_battery = status.BatteryFlag != 255 and not status.BatteryFlag & 128
             return {
-                "is_battery": has_battery and not ac_online,
+                "has_battery": has_battery,
+                "is_battery": has_battery and status.ACLineStatus == 0,
                 "percent": percent if percent <= 100 else 100,
                 "ac_line": ac_online,
             }
@@ -69,8 +72,9 @@ def create_system_restore_point(description: str = "Before ReconSpace Optimizati
     ps_cmd = (
         f"try {{ "
         f"  Enable-ComputerRestore -Drive $env:SystemDrive -ErrorAction SilentlyContinue; "
-        f"  Checkpoint-Computer -Description '{description}' -RestorePointType MODIFY_SETTINGS -ErrorAction Stop; "
-        f"  exit 0 "
+        f"  $before = @(Get-ComputerRestorePoint -ErrorAction SilentlyContinue).Count; "
+        f"  Checkpoint-Computer -Description '{description}' -RestorePointType MODIFY_SETTINGS -ErrorAction Stop -WarningAction SilentlyContinue; "
+        f"  if (@(Get-ComputerRestorePoint -ErrorAction SilentlyContinue).Count -gt $before) {{ exit 0 }} else {{ exit 2 }} "
         f"}} catch {{ exit 1 }}"
     )
     try:
@@ -79,32 +83,52 @@ def create_system_restore_point(description: str = "Before ReconSpace Optimizati
             capture_output=True,
             text=True,
             timeout=90,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         if res.returncode == 0:
             return True, "System Restore Point created successfully"
+        if res.returncode == 2:
+            return False, "Windows allows one restore point per 24 hours; an earlier one is still current"
         return False, f"Checkpoint-Computer returned code {res.returncode}"
     except Exception as exc:
         return False, f"Failed to invoke Checkpoint-Computer: {exc}"
 
 
+def default_backup_dir() -> Path:
+    stamp = time.strftime("%Y%m%d_%H%M%S")
+    return Path(os.environ.get("LOCALAPPDATA", ".")) / "ReconSpace" / "backups" / f"registry_{stamp}"
+
+
 def export_fallback_registry_backup(output_dir: Path | str) -> tuple[bool, str]:
-    """Fallback if restore point fails: exports HKLM and HKCU registry hives."""
+    """Fallback if restore point fails: exports targeted system and user registry subkeys."""
     out = Path(output_dir)
     out.mkdir(parents=True, exist_ok=True)
-    hklm_path = out / "HKLM_backup.reg"
-    hkcu_path = out / "HKCU_backup.reg"
 
     if os.name != "nt":
         return True, "Simulated registry export on non-Windows"
 
-    try:
-        res1 = subprocess.run(["reg.exe", "export", "HKLM", str(hklm_path), "/y"], capture_output=True, timeout=60)
-        res2 = subprocess.run(["reg.exe", "export", "HKCU", str(hkcu_path), "/y"], capture_output=True, timeout=60)
-        if res1.returncode == 0 and res2.returncode == 0:
-            return True, f"Registry exported to {out}"
-        return False, "reg export returned error"
-    except Exception as exc:
-        return False, f"reg export invocation error: {exc}"
+    target_keys = [
+        ("HKLM\\SYSTEM\\CurrentControlSet\\Control", "HKLM_Control_backup.reg"),
+        ("HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Multimedia\\SystemProfile", "HKLM_Multimedia_backup.reg"),
+        ("HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows", "HKLM_Policies_backup.reg"),
+        ("HKCU\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion", "HKCU_Windows_backup.reg"),
+        ("HKCU\\Control Panel\\Desktop", "HKCU_Desktop_backup.reg"),
+    ]
+
+    exported = 0
+    for key, filename in target_keys:
+        dest = out / filename
+        try:
+            res = subprocess.run(["reg.exe", "export", key, str(dest), "/y"], capture_output=True, timeout=30, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            if res.returncode == 0:
+                exported += 1
+        except Exception:
+            continue
+
+    if exported > 0:
+        return True, f"Exported {exported} registry backup hives to {out}"
+    return False, "Failed to export registry backup subkeys"
+
 
 
 def check_preflight_safety(
@@ -144,9 +168,15 @@ def check_preflight_safety(
     if create_restore_point:
         rp_ok, rp_msg = create_system_restore_point()
         rp_created = rp_ok
-        if not rp_ok and backup_dir:
-            reg_ok, _ = export_fallback_registry_backup(backup_dir)
+        if not rp_ok:
+            reg_ok, reg_msg = export_fallback_registry_backup(backup_dir or default_backup_dir())
             reg_backup_created = reg_ok
+            if not reg_ok:
+                return PreflightSafetyReport(
+                    passed=False, is_admin=is_admin, battery_ok=True, restore_point_created=False, registry_backup_created=False,
+                    reason=f"No restore point or registry backup could be created, so nothing was changed. {rp_msg}. {reg_msg}.",
+                    details={"battery": battery},
+                )
 
     return PreflightSafetyReport(
         passed=True,

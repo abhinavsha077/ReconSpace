@@ -332,6 +332,7 @@
 }
 
 .optimizer-execution-log {
+  overflow-wrap: anywhere;
   font-family: 'Cascadia Code', Consolas, monospace;
   font-size: 11px;
   background: rgba(10, 16, 18, 0.6);
@@ -362,4 +363,14 @@
   .optimizer-target-cell, .optimizer-benefit-cell {
     display: none;
   }
+}
+
+.optimizer-tasks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.optimizer-tasks:empty {
+  display: none;
 }

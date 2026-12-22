@@ -2,7 +2,7 @@ from __future__ import annotations
 
 """Conservative evidence findings from local signature, ACL and disk-health data."""
 
-from typing import Any, Iterable
+from typing import Iterable
 
 from .models import BinaryTrustRecord, CollectorResult, Finding, PathSecurityRecord
 

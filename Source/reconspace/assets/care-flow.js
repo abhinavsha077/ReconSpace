@@ -1,4 +1,4 @@
-/* Guided review state stays in this tab's memory; exports are plans, never execution. */
+/* Guided review state stays in this tab's memory. Only file items can be cleaned; the rest are for the plan. */
 const CareFlow=(()=>{
   const modules={
     cleanup:{title:'Cleanup',action:'Review storage candidates',groups:[['safe','Lower-risk review','findings'],['app_caches','Application Caches','findings'],['manual','Manual review','findings'],['protected','Protected & intentional','findings']]},
@@ -25,8 +25,21 @@ const CareFlow=(()=>{
   }
   const title=row=>String(row.item.title||row.item.name||row.item.display_name||row.item.task_name||(Array.isArray(row.item.paths)&&row.item.paths.length?String(row.item.paths[0]).split(/[\\/]/).at(-1)+' · '+row.item.paths.length+' paths':null)||row.item.path||row.item.sha256||'Evidence item');
   const path=row=>String(row.item.path||row.item.install_location||row.item.executable_path||row.item.path_name||row.item.command||(Array.isArray(row.item.paths)?row.item.paths.join(' · '):''));
-  const estimate=row=>Math.max(0,Number(row.item.estimated_reclaimable_bytes||row.item.reclaimable_bytes||row.item.wasted_bytes||row.item.size_bytes||row.item.estimated_size_bytes||row.item.installed_size_bytes||0));
+  const estimate=row=>Math.max(0,Number(row.item.estimated_reclaimable_bytes||row.item.reclaimable_bytes||row.item.size_bytes||row.item.estimated_size_bytes||row.item.installed_size_bytes||0));
   const selectable=row=>!(row.module==='cleanup'&&row.category==='protected');
+  const isFilePath=value=>/^[a-z]:[\\/]./i.test(String(value||''))&&!/\$recycle\.bin/i.test(value);
+  // Apps, services, startup entries and whole folders belong in the plan, never in a file cleanup.
+  const canClean=row=>selectable(row)&&(row.module==='cleanup'||(row.module==='clutter'&&row.category!=='folders'))&&cleanTargets(row).length>0;
+  function cleanTargets(row){
+    const copies=row.item.paths;
+    if(Array.isArray(copies)&&copies.length){
+      const keep=row.item.recommended_keep||copies[0];
+      const spare=row.item.recommended_keep?(row.item.recyclable_paths||[]):copies.slice(1);
+      return spare.filter(p=>p!==keep&&isFilePath(p));
+    }
+    const single=String(row.item.path||'').trim();
+    return isFilePath(single)?[single]:[];
+  }
   function syncReport(){if(REPORT&&reportIdentity!==REPORT){reportIdentity=REPORT;selected.clear();remembered.clear();receipt=null;}}
   function navigation(stage){
     document.body.dataset.flowStage=stage;
@@ -57,6 +70,11 @@ const CareFlow=(()=>{
     renderReview();
     CareMotion.animate(document.querySelector('.flow-manager'),[{opacity:0,transform:'translateY(8px)'},{opacity:1,transform:'none'}],{duration:260,easing:'ease-out'});
   }
+  const cleanable=()=>[...selected.values()].filter(canClean);
+  function cleanNote(){
+    const held=selected.size-cleanable().length;
+    return held?`${held} of these can only go in a plan, not be cleaned here.`:'Sizes may overlap.';
+  }
   function filtered(){return rows(activeModule,category).filter(row=>(title(row)+' '+path(row)).toLowerCase().includes(query.toLowerCase()));}
   function renderReview(focusSearch=false){
     navigation('review');remembered.set(activeModule,{category,query});
@@ -68,7 +86,7 @@ const CareFlow=(()=>{
     const someSelected=selectedEligible.length>0&&!allSelected;
     const totalBytes=[...selected.values()].reduce((sum,r)=>sum+estimate(r),0);
     document.querySelector('#flowContent').classList.remove('hidden');
-    document.querySelector('#flowContent').innerHTML=`<section class="flow-manager"><aside class="flow-categories" aria-label="Review categories"><h3>${esc(definition.title)}</h3>${definition.groups.map(([id,label])=>`<button class="${id===category?'active':''}" aria-pressed="${id===category}" onclick="CareFlow.review('${id}')"><span>${esc(label)}</span><small>${rows(activeModule,id).length}</small></button>`).join('')}<p class="small">Plan only.<br>No automatic removal.</p></aside><div class="flow-items"><div class="flow-items-head"><label for="flowSearch">Search this group<input id="flowSearch" type="search" placeholder="Name or path" value="${esc(query)}"></label><span>${all.length.toLocaleString()} items</span></div><div class="flow-select-bar"><label class="flow-select-all-label"><input type="checkbox" id="flowSelectAll" ${allSelected?'checked':''} aria-label="Select all eligible items"><span>Select All (${eligible.length.toLocaleString()})</span></label>${selected.size>0?`<button type="button" class="flow-clear-btn secondary" onclick="CareFlow.clearSelection()">Deselect All (${selected.size.toLocaleString()})</button>`:''}</div><div class="flow-item-list">${visible.map((row,index)=>`<div class="flow-item ${index===inspected?'inspected':''}">${selectable(row)?`<input type="checkbox" aria-label="Include ${esc(title(row))} in review plan" ${selected.has(row.key)?'checked':''} data-select-index="${index}">`:'<span class="flow-held" title="Protected: inspect only">◇</span>'}<button class="flow-item-open" data-inspect-index="${index}"><b>${esc(title(row))}</b><small>${esc(path(row)||'Recorded evidence')}</small></button><span class="flow-item-size">${Number.isFinite(estimate(row))&&estimate(row)>0?bytes(estimate(row)):'—'}</span></div>`).join('')||'<div class="flow-empty"><h3>No matching records</h3><p>Try another category or search. An empty inventory does not prove a healthy or threat-free system.</p></div>'}</div><div class="flow-pagination"><button class="secondary" onclick="CareFlow.page(-1)" ${offset===0?'disabled':''}>Previous</button><span>${all.length?offset+1:0}–${Math.min(offset+60,all.length)} of ${all.length}</span><button class="secondary" onclick="CareFlow.page(1)" ${offset+60>=all.length?'disabled':''}>Next</button></div></div><aside class="flow-inspector" id="flowInspector" aria-label="Selected item details"></aside><footer class="flow-review-footer"><div><b>${selected.size} items in review plan (${bytes(totalBytes)})</b><small>Estimates may overlap. Selection is not removal authorization.</small></div><div class="flow-review-actions"><button type="button" class="secondary" onclick="CareFlow.confirmPlan()" ${selected.size?'':'disabled'}>Download Plan</button><button type="button" class="primary flow-clean-btn" onclick="CareFlow.confirmCleanup()" ${selected.size?'':'disabled'}>🧹 Clean Selected Items</button></div></footer></section>`;
+    document.querySelector('#flowContent').innerHTML=`<section class="flow-manager"><aside class="flow-categories" aria-label="Review categories"><h3>${esc(definition.title)}</h3>${definition.groups.map(([id,label])=>`<button class="${id===category?'active':''}" aria-pressed="${id===category}" onclick="CareFlow.review('${id}')"><span>${esc(label)}</span><small>${rows(activeModule,id).length}</small></button>`).join('')}<p class="small">Nothing is removed until you confirm.</p></aside><div class="flow-items"><div class="flow-items-head"><label for="flowSearch">Search this group<input id="flowSearch" type="search" placeholder="Name or path" value="${esc(query)}"></label><span>${all.length.toLocaleString()} items</span></div><div class="flow-select-bar"><label class="flow-select-all-label"><input type="checkbox" id="flowSelectAll" ${allSelected?'checked':''} aria-label="Select all eligible items"><span>Select All (${eligible.length.toLocaleString()})</span></label>${selected.size>0?`<button type="button" class="flow-clear-btn secondary" onclick="CareFlow.clearSelection()">Deselect All (${selected.size.toLocaleString()})</button>`:''}</div><div class="flow-item-list">${visible.map((row,index)=>`<div class="flow-item ${index===inspected?'inspected':''}">${selectable(row)?`<input type="checkbox" aria-label="Include ${esc(title(row))} in review plan" ${selected.has(row.key)?'checked':''} data-select-index="${index}">`:'<span class="flow-held" title="Protected: inspect only">◇</span>'}<button class="flow-item-open" data-inspect-index="${index}"><b>${esc(title(row))}</b><small>${esc(path(row)||'Recorded evidence')}</small></button><span class="flow-item-size">${Number.isFinite(estimate(row))&&estimate(row)>0?bytes(estimate(row)):'—'}</span></div>`).join('')||'<div class="flow-empty"><h3>No matching records</h3><p>Try another category or search. An empty inventory does not prove a healthy or threat-free system.</p></div>'}</div><div class="flow-pagination"><button class="secondary" onclick="CareFlow.page(-1)" ${offset===0?'disabled':''}>Previous</button><span>${all.length?offset+1:0}–${Math.min(offset+60,all.length)} of ${all.length}</span><button class="secondary" onclick="CareFlow.page(1)" ${offset+60>=all.length?'disabled':''}>Next</button></div></div><aside class="flow-inspector" id="flowInspector" aria-label="Selected item details"></aside><footer class="flow-review-footer"><div><b>${selected.size} items in review plan (${bytes(totalBytes)})</b><small>${cleanNote()}</small></div><div class="flow-review-actions"><button type="button" class="secondary" onclick="CareFlow.confirmPlan()" ${selected.size?'':'disabled'}>Download Plan</button><button type="button" class="primary flow-clean-btn" onclick="CareFlow.confirmCleanup()" ${cleanable().length?'':'disabled'}>Clean Selected Items</button></div></footer></section>`;
     const selectAllBox=document.querySelector('#flowSelectAll');
     if(selectAllBox){
       selectAllBox.checked=allSelected;
@@ -137,17 +155,19 @@ const CareFlow=(()=>{
   }
 
   function confirmCleanup(){
-    if(!selected.size)return;
-    const items=[...selected.values()];
+    const items=cleanable();
+    if(!items.length)return;
+    const held=selected.size-items.length;
     const totalBytes=items.reduce((sum,r)=>sum+estimate(r),0);
     dialog(`<span class="smart-eyebrow">Safe In-App Cleanup</span>
 <h2>Clean ${items.length} Selected Items?</h2>
-<p>Estimated space to reclaim: <b>${bytes(totalBytes)}</b></p>
+<p>Estimated size: <b>${bytes(totalBytes)}</b></p>
+${held?`<p class="small">${held} other selected item${held===1?' is':'s are'} plan only and will not be touched.</p>`:''}
 <div class="flow-clean-alert">
-  <b>Safety Notice:</b> Files will be moved to the <b>Windows Recycle Bin</b> (never permanently deleted). You can restore them at any time. Protected system files are automatically blocked.
+  <b>Safety Notice:</b> Files move to the <b>Windows Recycle Bin</b>, where you can restore them until you empty it. One copy of every duplicate is kept. Protected system files are blocked.
 </div>
 <div class="flow-clean-preview">
-  ${items.slice(0,15).map(r=>`<div class="flow-clean-path"><span>📄 ${esc(title(r))}</span><code>${esc(path(r))}</code></div>`).join('')}
+  ${items.slice(0,15).map(r=>`<div class="flow-clean-path"><span>${esc(title(r))}${r.item.paths?` · keeping ${esc(r.item.recommended_keep||r.item.paths[0])}`:''}</span><code>${esc(cleanTargets(r).join(' · '))}</code></div>`).join('')}
   ${items.length>15?`<small style="color:var(--text-dim, #8faeb8)">...and ${items.length-15} more items</small>`:''}
 </div>
 <div class="flow-dialog-actions">
@@ -162,27 +182,17 @@ const CareFlow=(()=>{
       btn.textContent='Recycling files...';
     }
     const paths=[];
-    for(const r of selected.values()){
-      if(Array.isArray(r.item?.paths)&&r.item.paths.length){
-        for(const p of r.item.paths){
-          if(typeof p==='string'&&p.trim())paths.push(p.trim());
-        }
-      }else{
-        const p=path(r);
-        if(p&&typeof p==='string'&&p.trim())paths.push(p.trim());
-      }
-    }
+    for(const r of cleanable())paths.push(...cleanTargets(r));
     const uniquePaths=[...new Set(paths)];
     try{
-      const sessionToken=(typeof token!=='undefined'?token:'')||(typeof SESSION_TOKEN!=='undefined'?SESSION_TOKEN:'')||(new URLSearchParams(location.search).get('token')||'');
+      const groups=(REPORT?.duplicates||[]).filter(d=>(d.paths||[]).some(p=>uniquePaths.includes(p)));
       const res=await fetch('/api/execute-cleanup',{
         method:'POST',
         headers:{
           'Content-Type':'application/json',
-          'X-RS-Token':sessionToken,
-          'X-ReconSpace-Token':sessionToken
+          'X-ReconSpace-Token':token
         },
-        body:JSON.stringify({paths:uniquePaths,confirm:true})
+        body:JSON.stringify({paths:uniquePaths,duplicates:groups,confirm:true})
       });
       const data=await res.json();
       if(!data.ok)throw new Error(data.error||'Cleanup failed');
@@ -207,6 +217,7 @@ const CareFlow=(()=>{
           REPORT.duplicates=REPORT.duplicates.filter(d=>{
             if(!d||!Array.isArray(d.paths))return false;
             d.paths=d.paths.filter(p=>!recycledSet.has(String(p).toLowerCase().trim()));
+            d.recyclable_paths=(d.recyclable_paths||[]).filter(p=>d.paths.includes(p));
             return d.paths.length>1;
           });
         }
@@ -220,11 +231,10 @@ const CareFlow=(()=>{
 
       navigation('receipt');
       document.querySelector('#flowContent').innerHTML=`<section class="flow-receipt">
-        <span class="flow-receipt-mark">✓</span>
-        <span class="smart-eyebrow">Recycle Bin Safe Execution</span>
+        <span class="flow-receipt-mark">${data.recycled_count?'✓':'–'}</span>
         <h2>Successfully Recycled ${data.recycled_count} Items</h2>
-        <p>Freed approximately <b>${bytes(data.freed_bytes)}</b> of disk space.</p>
-        <p class="small">Files were moved to your <b>Windows Recycle Bin</b>. Nothing was permanently destroyed; you can restore them at any time.</p>
+        <p><b>${bytes(data.freed_bytes)}</b> is now in the Recycle Bin. Empty it to get the space back.</p>
+        <p class="small">Until then you can restore anything from there.</p>
         ${data.rejected_count>0?`
           <div class="flow-clean-alert" style="max-width:500px;text-align:left;margin:16px auto">
             <b>${data.rejected_count} item(s) skipped or protected:</b>
@@ -235,7 +245,8 @@ const CareFlow=(()=>{
         `:''}
         <div class="flow-primary" style="justify-content:center;margin-top:20px">
           <button onclick="CareFlow.review('${category}')">Return to Review</button>
-          <button class="secondary" onclick="fetch('/api/action/open-recycle-bin', {method:'POST', headers:{'X-ReconSpace-Token':sessionToken, 'Content-Type':'application/json'}, body:'{}'}).catch(e=>console.error(e))">Open Recycle Bin</button>
+          <button class="secondary" onclick="openRecycleBin()">Open Recycle Bin</button>
+          <button class="secondary" onclick="confirmEmptyRecycleBin()">Empty Recycle Bin</button>
           <button class="secondary" onclick="navigatePage('home')">Back to Home</button>
         </div>
       </section>`;
@@ -245,7 +256,7 @@ const CareFlow=(()=>{
 <div class="flow-clean-alert" style="border-color:rgba(248,113,113,0.3);background:rgba(248,113,113,0.08);color:#fca5a5">
   <b>Error:</b> ${esc(err.message||String(err))}
 </div>
-<p class="small">No unexpected changes were made. Files remain intact.</p>
+<p class="small">Some items may already be in the Recycle Bin. Run the scan again to see the current state.</p>
 <div class="flow-dialog-actions">
   <button type="button" class="secondary" onclick="document.querySelector('#flowDialog').close()">Close</button>
 </div>`);

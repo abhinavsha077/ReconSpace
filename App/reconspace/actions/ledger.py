@@ -76,14 +76,19 @@ class ReversibleLedger:
         file_path = self.storage_dir / f"{self.ledger_id}.json"
         data = self.to_dict()
         self.signature = data["signature"]
-        with open(file_path, "w", encoding="utf-8") as f:
-            json.dump(data, f, indent=2)
+        # Replace atomically: a crash mid-write must not lose the only rollback record.
+        partial = file_path.with_suffix(".tmp")
+        partial.write_text(json.dumps(data, indent=2), encoding="utf-8")
+        os.replace(partial, file_path)
         return file_path
 
     def verify_integrity(self) -> bool:
-        data = self.to_dict()
-        expected = self.signature or data.get("signature")
-        return compute_ledger_hash(data) == expected
+        """Detect corruption or hand edits. A missing checksum counts as altered.
+
+        This is a checksum, not a secret signature: rollback separately refuses any target
+        that ReconSpace itself does not manage.
+        """
+        return bool(self.signature) and compute_ledger_hash(self.to_dict()) == self.signature
 
 
 def create_ledger(session_id: str, storage_dir: Path | None = None) -> ReversibleLedger:
@@ -109,13 +114,20 @@ def load_ledger(file_path: Path | str) -> ReversibleLedger:
     return ledger
 
 
-def list_ledgers(storage_dir: Path | None = None) -> list[dict[str, Any]]:
-    """Return summary metadata for all stored ledgers, sorted newest first."""
+def list_ledgers(storage_dir: Path | None = None, limit: int = 50) -> list[dict[str, Any]]:
+    """Return summary metadata for stored ledgers, sorted newest first with bounded parsing."""
     base_dir = storage_dir or Path(os.environ.get("LOCALAPPDATA", ".")) / "ReconSpace" / "ledgers"
     if not base_dir.exists():
         return []
+
+    # Sort files by filesystem modification time first to avoid parsing old files
+    try:
+        files = sorted(base_dir.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True)
+    except Exception:
+        files = list(base_dir.glob("*.json"))
+
     summaries: list[dict[str, Any]] = []
-    for f in base_dir.glob("*.json"):
+    for f in files[:limit]:
         try:
             with open(f, "r", encoding="utf-8") as fp:
                 data = json.load(fp)
@@ -131,4 +143,5 @@ def list_ledgers(storage_dir: Path | None = None) -> list[dict[str, Any]]:
             continue
     summaries.sort(key=lambda x: x.get("created_at", 0), reverse=True)
     return summaries
+
 

@@ -1,14 +1,8 @@
 from __future__ import annotations
 
-import os
 import re
-import subprocess
-import time
-import winreg
-from pathlib import Path
-from typing import Any
 
-from .base import ActionPlanItem, ActionResult, ActionStatus, ActionType
+from .base import ActionPlanItem, ActionType
 
 USER_SID_REGEX = r"^S-1-(?:5-21|12-1)(?:-\d+)+$"
 
@@ -102,12 +96,38 @@ class DebloatRegistryEngine:
             id="DEBLOAT-ADS",
             action_type=ActionType.REGISTRY_SET,
             category="debloat_privacy",
-            title="Disable Consumer Promotions, Tips & Advertising ID",
-            description="Disables ContentDeliveryManager promotions, lock screen ads, and advertising tracking ID.",
+            title="Disable Windows Promotions and Suggested Apps",
+            description="Turns off the Content Delivery Manager that installs suggested apps and shows promotional tips.",
             target=r"HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\ContentDeliveryManager\ContentDeliveryAllowed",
             desired_state={"value": 0, "type": "REG_DWORD"},
             estimated_benefit="Eliminates promotional suggestions and sponsored app installs in Windows.",
             requires_elevation=False,
+        ))
+
+        items.append(ActionPlanItem(
+            id="DEBLOAT-ADVERTISING-ID",
+            action_type=ActionType.REGISTRY_SET,
+            category="debloat_privacy",
+            title="Turn Off the Advertising ID",
+            description="Stops apps using a per-user ID to show personalised ads.",
+            target=r"HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\AdvertisingInfo\Enabled",
+            desired_state={"value": 0, "type": "REG_DWORD"},
+            estimated_benefit="Apps can no longer link your activity for advertising.",
+            requires_elevation=False,
+        ))
+
+        # Windows 11 ignores BingSearchEnabled on newer builds; this policy covers them.
+        items.append(ActionPlanItem(
+            id="DEBLOAT-SEARCH-SUGGESTIONS",
+            action_type=ActionType.REGISTRY_SET,
+            category="debloat_privacy",
+            title="Hide Web Suggestions in Windows Search",
+            description="Sets the policy that removes online results and suggestions from the Start search box.",
+            target=r"HKCU\SOFTWARE\Policies\Microsoft\Windows\Explorer\DisableSearchBoxSuggestions",
+            desired_state={"value": 1, "type": "REG_DWORD"},
+            estimated_benefit="Start search shows only your apps, files and settings.",
+            # Windows lets only administrators write under HKCU\SOFTWARE\Policies.
+            requires_elevation=True,
         ))
 
         # 7. Speed up show menu delay
@@ -124,97 +144,3 @@ class DebloatRegistryEngine:
         ))
 
         return items
-
-
-def apply_debloat_to_all_profiles(
-    debloat_items: list[ActionPlanItem],
-    include_offline: bool = True,
-    include_default: bool = True,
-) -> list[ActionResult]:
-    """Apply user-level registry debloat settings across all loaded user SIDs, offline profiles, and the Default user template."""
-    results: list[ActionResult] = []
-
-    if os.name != "nt":
-        for it in debloat_items:
-            results.append(ActionResult(
-                item_id=it.id,
-                status=ActionStatus.SUCCESS,
-                target=it.target,
-                message="Simulated multi-user registry deployment on non-Windows",
-                timestamp=time.time(),
-            ))
-        return results
-
-    # 1. Discover loaded user SIDs
-    loaded_sids: list[str] = []
-    try:
-        with winreg.OpenKey(winreg.HKEY_USERS, "", 0, winreg.KEY_READ | winreg.KEY_WOW64_64KEY) as hk_users:
-            idx = 0
-            while True:
-                try:
-                    sid_name = winreg.EnumKey(hk_users, idx)
-                    loaded_sids.append(sid_name)
-                    idx += 1
-                except OSError:
-                    break
-    except Exception:
-        pass
-
-    valid_loaded_sids = filter_user_sids(loaded_sids)
-
-    # 2. Apply to loaded SIDs
-    for sid in valid_loaded_sids:
-        base_prefix = rf"HKU\{sid}"
-        for it in debloat_items:
-            # Rebase HKCU to HKU\<sid>
-            rel_target = it.target
-            if rel_target.startswith(r"HKCU\\") or rel_target.startswith("HKCU\\"):
-                rel_target = rel_target[5:]
-            full_target = rf"{base_prefix}\{rel_target}"
-            rebased_item = ActionPlanItem(
-                id=f"{it.id}-{sid[:12]}",
-                action_type=it.action_type,
-                category=it.category,
-                title=f"{it.title} ({sid})",
-                description=it.description,
-                target=full_target,
-                desired_state=it.desired_state,
-            )
-            from .system_tuning import execute_registry_action
-            res = execute_registry_action(rebased_item)
-            results.append(res)
-
-    # 3. Mount and apply to Default profile template so future accounts inherit
-    if include_default:
-        sys_drive = os.environ.get("SystemDrive", "C:")
-        default_hive = Path(sys_drive) / "Users" / "Default" / "NTUSER.DAT"
-        if default_hive.exists():
-            load_cmd = ["reg.exe", "load", r"HKU\ReconDefaultHive", str(default_hive)]
-            unload_cmd = ["reg.exe", "unload", r"HKU\ReconDefaultHive"]
-            try:
-                load_res = subprocess.run(load_cmd, capture_output=True, timeout=15)
-                if load_res.returncode == 0:
-                    for it in debloat_items:
-                        rel_target = it.target
-                        if rel_target.startswith("HKCU\\"):
-                            rel_target = rel_target[5:]
-                        full_target = rf"HKU\ReconDefaultHive\{rel_target}"
-                        def_item = ActionPlanItem(
-                            id=f"{it.id}-DEFAULT-TEMPLATE",
-                            action_type=it.action_type,
-                            category=it.category,
-                            title=f"{it.title} (Default Template)",
-                            description=it.description,
-                            target=full_target,
-                            desired_state=it.desired_state,
-                        )
-                        from .system_tuning import execute_registry_action
-                        res = execute_registry_action(def_item)
-                        results.append(res)
-
-                    # Safely unload Default template hive
-                    subprocess.run(unload_cmd, capture_output=True, timeout=15)
-            except Exception:
-                subprocess.run(unload_cmd, capture_output=True, timeout=10)
-
-    return results

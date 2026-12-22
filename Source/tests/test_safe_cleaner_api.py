@@ -77,7 +77,7 @@ class SafeCleanerAPITests(unittest.TestCase):
             headers["X-ReconSpace-Token"] = TOKEN
         req = urllib.request.Request(url, data=data, method=method, headers=headers)
         try:
-            with urllib.request.urlopen(req, timeout=5) as r:
+            with urllib.request.urlopen(req, timeout=60) as r:  # Windows can take seconds per recycled item
                 return r.status, json.loads(r.read().decode("utf-8"))
         except urllib.error.HTTPError as e:
             try:

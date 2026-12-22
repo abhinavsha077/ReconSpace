@@ -1,15 +1,66 @@
-# ReconSpace 1.4.0
+# ReconSpace 1.7.0
 
-ReconSpace is a **local, read-only Windows storage, software, persistence, ownership, and developer-tooling reconnaissance suite**. It is designed for machines where a conventional “junk cleaner” is too blunt—especially development, cybersecurity, virtualization, Docker, WSL, Android, game-development, forensic, and lab workstations.
+ReconSpace is a **local Windows storage intelligence, security benchmark auditor, and reversible system optimization suite**. It is designed for machines where conventional cleaners and blunt batch scripts are too risky—especially development workstations, enterprise fleets, cybersecurity labs, and performance-tuned PCs.
 
-**Version:** 1.4.0
+**Version:** 1.7.0  
 **Report schema:** 4  
 **Runtime dependencies:** Python 3.11+ only for source/`.pyz` usage  
-**Default network behavior:** none; the optional dashboard binds to `127.0.0.1` only. The AI Audit Advisor can query LLM endpoints if explicitly requested with your own API key, and automatically redacts PII before transmission.
+**Default network behavior:** None; the dashboard binds to `127.0.0.1` only. The AI Audit Advisor can query LLM endpoints if explicitly requested with your own API key, and automatically redacts PII before transmission.
 
-ReconSpace observes, measures, attributes, correlates, ranks, queries, compares, and exports evidence. It has **no cleanup executor** in its core scanning engine and no endpoint or command that deletes files, uninstalls applications, prunes Docker, unregisters WSL, changes the Registry, modifies services/tasks/ACLs, disables hibernation, removes restore points, compresses files, or changes Windows servicing state.
+Audits only read. Cleaning and optimizing are separate steps that run only after you pick items and confirm. Cleaned files go to the Recycle Bin, and registry and service changes are recorded so they can be undone.
 
-## What is new in 1.4.0
+## What is new in 1.7.0
+
+- **Apps & Startup**: switch off what starts with Windows, uninstall desktop and Store apps, and clear the folders they leave behind.
+- **History**: see every cleanup and change ReconSpace made, and how much space was really freed.
+- **Faster on hard disks**: run as administrator and a whole-drive audit reads the drive's file table directly. Without administrator rights, scans still list more folders at once.
+- **Quick Clean opens at once** and fills in large caches as they are measured.
+- **AI Advisor** uses current models again.
+
+## What was new in 1.6.0
+
+- **Quick Clean**: clear temporary files and app caches in seconds, with no scan. It covers every browser profile, skips apps that are open, keeps anything in TEMP used in the last 24 hours, and can empty the Recycle Bin afterwards. Also available as `reconspace clean`.
+- **Faster audits**: folders are listed in parallel, Windows checks run during the disk scan, and the audit no longer walks the drive again for each storage check.
+- **Working screens**: Optimizer, Benchmark, the debloat toggles and the maintenance buttons failed on every click in 1.5. They now work.
+- **Safer cleaning**: one copy of every duplicate is always kept, and installed apps, services and whole folders can no longer be sent to the Recycle Bin from the review screen. Files are refused if Windows would delete them permanently.
+- **Exact undo**: rollback restores the original value and type, or removes a value that did not exist before.
+
+See [CHANGELOG.md](CHANGELOG.md) for the full list and [SAFETY.md](SAFETY.md) for the rules the cleaner follows.
+
+## What was new in 1.5.0 (Action Engine & System Optimizer)
+
+Version 1.5.0 expands ReconSpace from reconnaissance into an enterprise-grade remediation and optimization engine:
+- **Dynamic Hardware Tuning (`reconspace.actions.system_tuning`)**:
+  - Automatically detects total physical RAM, storage drive media (NVMe/SSD vs HDD), form factor (Laptop vs Desktop), and battery status.
+  - Sets `SvcHostSplitThresholdInKB` to physical RAM so Windows runs fewer svchost.exe processes.
+  - Computes optimal `PagingFiles` registry sizing directly, avoiding fragile WMI CIM methods.
+  - Disables desktop hibernation to reclaim massive GBs while guarding laptops to preserve battery sleep.
+  - Tunes `NetworkThrottlingIndex` (`0xffffffff`), `SystemResponsiveness` (10), `LongPathsEnabled` (1), and `WaitToKillServiceTimeout` ("5000").
+- **Safe Service Management (`reconspace.actions.service_manager`)**:
+  - Sets rarely used services (`RetailDemo`, `AppVClient`, `MapsBroker`, `Fax`) to Disabled or Manual, and never makes a service start more often than it does now.
+  - Enforces protected system invariants: never touches `WinDefend`, `AppIDSvc`, `RpcSs`, `EventLog`, `MpsSvc`, or core OS drivers.
+- **Debloat & Privacy Hardening (`reconspace.actions.debloat_registry`)**:
+  - Restores classic Windows 10 Explorer context menus without reboot (`InprocServer32`).
+  - Enables Taskbar "End Task" quick action.
+  - Disables Start Menu Bing web search, Windows Recall AI snapshot capture, and lock screen/start menu cloud ads.
+- **Safe Disk Cleanup & Office Cache Protection (`reconspace.actions.disk_cleanup`)**:
+  - Reclaims component store disk footprint via bounded DISM (`/Online /Cleanup-Image /StartComponentCleanup`).
+  - Cleans DeliveryOptimization logs, user CrashDumps, and browser shader caches.
+  - **Strict `OfficeFileCache` immunity**: never deletes unsynced Microsoft 365 / OneDrive / SharePoint file caches (fixing the TBOK bug).
+  - Routes file deletions through Windows Recycle Bin with `FOF_ALLOWUNDO`.
+- **Cryptographic Inverse Rollback Ledgers (`reconspace.actions.ledger`)**:
+  - Every executed action records its exact previous state and computes its LIFO inverse rollback operation.
+  - Saved after every single change, with a SHA-256 checksum. Rollback only touches settings ReconSpace manages.
+  - 1-click rollback restores registry values and service startup types to their exact previous state.
+- **Fleet Intune Proactive Remediation Export (`reconspace.actions.intune_exporter`)**:
+  - Exports production-ready standalone `Detection.ps1`, `Remediation.ps1`, and `DEPLOYMENT_GUIDE.md` bundled in a single ZIP for Microsoft Intune / Endpoint Manager fleet distribution.
+- **Interactive Web UI Optimizer (`reconspace/assets/optimizer.*`)**:
+  - Dedicated "Optimizer" rail item with real-time hardware status hero card.
+  - Category filters, live search, and individual or bulk item check selection.
+  - Dry-run simulation preview, live execution progress drawer, and rollback history viewer.
+- **CLI Subcommand**: `reconspace optimize [--dry-run] [--confirm] [--rollback ID] [--export-intune FILE]`.
+
+## What was new in 1.4.0
 
 Guided Care adds module summaries → category-based item review → an evidence inspector → selected-item confirmation → a downloadable review-plan receipt. Protected cleanup evidence is inspect-only. Search, pagination, explicit back paths, scan-scope confirmation and cancellation recovery replace the technical-hub-first experience. Home review cards open the relevant manager directly; raw tabs remain under Advanced evidence. Selection stays in this browser tab, resets after a successful new audit, and never authorizes deletion. See [CARE_FLOW_PLAN.md](CARE_FLOW_PLAN.md) and [qa/care-14-report.md](qa/care-14-report.md).
 
