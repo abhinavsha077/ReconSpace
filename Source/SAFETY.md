@@ -1,8 +1,27 @@
-# ReconSpace Safety Model — 0.4
+# ReconSpace Safety Model — 1.5
+
+## 1.5: two layers
+
+ReconSpace now has two layers with different rules:
+
+1. **Full audit** (`engine.py`, `scanner.py`, collectors, rules, reports): still read-only. Everything below under "Primary invariant" applies to it unchanged.
+2. **Smart Care actions** (`careactions.py`, `carehost.py`, `/api/care/*`, `reconspace smart-scan --clean`): user-started and user-confirmed. These are the only modules allowed to remove files or change settings, and the safety suite enforces that.
+
+Smart Care guarantees:
+
+- The dashboard sends **item ids only**. Ids must belong to the scan the local server holds, and each junk folder is re-resolved from the built-in target list at clean time. Anything that no longer matches is rejected, not touched.
+- Junk is limited to known regenerable locations (temp, caches, logs, crash dumps, update downloads, Delivery Optimization, error reports). Files are deleted one by one with the same age and name filters the scan used. Temp files changed in the last 24 hours are never removed. The folder itself is never removed.
+- Links, junctions, reparse points and cloud placeholders are never followed or opened. Files in use are skipped and counted.
+- The user's own files (large/old, downloads, duplicates) only go to the **Recycle Bin**, only from the user's own folders, and only if size and modified time are unchanged since the scan. A duplicate group always keeps one copy.
+- Developer caches and privacy items (recent files list, history, cookies) are never preselected. Windows.old is never deleted by ReconSpace; the user is sent to Windows Storage settings.
+- Startup apps are switched off through Windows' `StartupApproved` keys, the same values Task Manager writes. Nothing is deleted and they can be switched back on.
+- Uninstall opens the application's own uninstaller; app updates open a visible winget window. Administrator maintenance tasks open a visible elevated window, so Windows asks for consent (UAC) every time.
+- Freed space is counted from files actually removed. Recycled bytes are reported separately because they still use disk space until the Recycle Bin is emptied.
+
 
 ## Primary invariant
 
-ReconSpace is a **read-only reconnaissance and planning application**. It has no cleanup executor.
+The full audit is a **read-only reconnaissance and planning engine**. It has no cleanup executor; Smart Care actions (above) are separate, explicit and user-confirmed.
 
 The runtime does not provide functionality to:
 
@@ -57,7 +76,7 @@ This prevents an intentional lab, evidence store, backup, or project area from i
 
 ## Windows collector boundary
 
-`windows_collectors.py` is the only runtime module allowed to launch subprocesses. Calls use fixed argument arrays and `shell=False`.
+`windows_collectors.py` (inventory) and `carehost.py` (user-started Smart Care actions) are the only runtime modules allowed to launch subprocesses. Calls use fixed argument arrays and `shell=False`.
 
 Permitted operations are inventory/query forms such as:
 

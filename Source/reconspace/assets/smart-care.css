@@ -1,0 +1,43 @@
+/* Smart Care 1.5 — fast scan, review and clean. Uses the shared Care tokens. */
+#smartCare{margin:0 0 18px}#smartCare.hidden{display:none}
+.sc-hero,.sc-scanning,.sc-results-head,.sc-card,.sc-manager,.sc-tile{border:1px solid var(--border);border-radius:18px;background:linear-gradient(160deg,rgba(212,236,241,.08),rgba(212,236,241,.03))}
+.sc-hero{padding:28px 30px}.sc-hero h2,.sc-results-head h2,.sc-scanning h2{margin:6px 0 8px;font-size:26px;letter-spacing:-.01em}.sc-hero p{max-width:760px;color:var(--text-muted)}
+.sc-actions{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:14px}
+.sc-primary{background:linear-gradient(135deg,#b6e6dc,#8fd3e0);color:#10232a;border:none;font-weight:700;border-radius:12px;padding:9px 16px;cursor:pointer}
+.sc-primary:disabled{opacity:.45;cursor:not-allowed}.sc-big{font-size:16px;padding:13px 26px;border-radius:14px;display:inline-flex;gap:8px;align-items:center}
+.sc-scanning{display:flex;gap:26px;align-items:center;padding:28px 30px}
+.sc-ring{--p:0;width:110px;height:110px;border-radius:50%;flex:none;display:grid;place-items:center;background:conic-gradient(var(--primary) calc(var(--p)*1%),rgba(219,242,246,.1) 0);position:relative}
+.sc-ring:after{content:"";position:absolute;inset:9px;border-radius:50%;background:var(--bg)}.sc-ring span{position:relative;z-index:1;font-weight:750;font-size:20px}
+.sc-results-head{display:flex;justify-content:space-between;gap:18px;flex-wrap:wrap;padding:22px 26px;margin-bottom:14px}.sc-results-head p{color:var(--text-muted);margin:0}
+.sc-tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px}
+.sc-tile{position:relative;padding:18px;display:flex;flex-direction:column;gap:6px;min-height:210px}.sc-tile-art{width:54px;height:54px;display:block}.sc-tile-art svg,.sc-tile-art img{width:100%;height:100%}
+.sc-tile-title{font-size:13px;color:var(--text-muted);text-transform:uppercase;letter-spacing:.06em}.sc-tile-value{font-size:22px;font-weight:760}.sc-tile small{color:var(--text-dim);flex:1}
+.sc-tile-check{position:absolute;top:14px;right:14px}.sc-tile-check input{width:18px;height:18px}
+.sc-footnote{margin-top:12px;color:var(--text-dim)}
+.sc-banner{border:1px solid var(--border);border-radius:12px;padding:11px 14px;margin:0 0 12px;background:var(--info-bg)}.sc-banner.sc-error{background:var(--risk-bg);color:var(--text)}.sc-banner.sc-good{background:var(--good-bg)}
+.sc-banner details{margin-top:6px}.sc-banner ul{margin:6px 0 0 18px;padding:0;font-size:12px;max-height:240px;overflow:auto}
+.sc-module-head{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:10px;flex-wrap:wrap}.sc-module-head .sc-actions{margin:0}
+.sc-manager{display:grid;grid-template-columns:270px 1fr;min-height:420px;overflow:hidden}
+.sc-cats{border-right:1px solid var(--border);padding:12px;display:flex;flex-direction:column;gap:3px;background:rgba(0,0,0,.08)}
+.sc-group{font-size:11px;text-transform:uppercase;letter-spacing:.07em;color:var(--text-dim);margin:12px 6px 4px}
+.sc-cat{display:flex;align-items:center;gap:8px;border-radius:10px;padding:2px 6px}.sc-cat.active{background:var(--surface-hover)}
+.sc-cat button{all:unset;cursor:pointer;flex:1;display:flex;flex-direction:column;padding:6px 2px}.sc-cat button small{color:var(--text-dim);font-size:11px}
+.sc-cat button:focus-visible{outline:2px solid var(--border-focus);border-radius:6px}.sc-smart{margin-top:auto}
+.sc-items{display:flex;flex-direction:column;min-width:0}.sc-items header{padding:16px 18px 6px}.sc-items header h3{margin:0 0 4px}.sc-items header p{margin:2px 0;color:var(--text-muted)}
+.sc-toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px 18px}.sc-toolbar input[type=search]{flex:1;min-width:160px}
+.sc-list{flex:1;overflow:auto;max-height:56vh;padding:4px 10px}
+.sc-item{display:grid;grid-template-columns:auto 1fr auto;gap:10px;align-items:center;padding:9px 8px;border-bottom:1px solid var(--border);cursor:pointer}
+.sc-item:hover{background:rgba(219,242,246,.04)}.sc-item.keep{opacity:.75}.sc-item input{width:17px;height:17px}
+.sc-item-main{display:flex;flex-direction:column;min-width:0}.sc-item-main small{color:var(--text-dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.sc-item-detail{color:var(--text-muted)!important}
+.sc-item-size{text-align:right;font-variant-numeric:tabular-nums;display:flex;flex-direction:column}.sc-item-size small{color:var(--text-dim)}
+.sc-footer{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px 18px;border-top:1px solid var(--border);position:sticky;bottom:0;background:var(--surface)}
+.sc-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:12px;margin-bottom:12px}
+.sc-card{padding:18px 20px}.sc-card h3{margin:0 0 8px;display:flex;gap:8px;align-items:center}.sc-wide{grid-column:1/-1}
+.sc-row{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:9px 0;border-bottom:1px solid var(--border)}.sc-row>span:first-child{display:flex;flex-direction:column;min-width:0;flex:1}
+.sc-row small{color:var(--text-dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sc-switch{display:inline-flex;align-items:center;gap:6px;cursor:pointer}.sc-switch input{width:34px;height:18px;accent-color:var(--primary)}
+.sc-invite{display:flex;justify-content:space-between;align-items:center;gap:14px;margin-bottom:12px}
+.sc-dialog{border:1px solid var(--border);border-radius:16px;background:var(--surface);color:var(--text);max-width:520px;padding:0}.sc-dialog::backdrop{background:rgba(5,12,15,.6)}
+.sc-dialog-body{padding:22px 24px}.sc-dialog-body h3{margin-top:0}.sc-dialog-body ul{padding-left:18px;color:var(--text-muted)}.sc-dialog-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:16px}
+@media (max-width:760px){.sc-manager{grid-template-columns:1fr}.sc-cats{border-right:none;border-bottom:1px solid var(--border)}.sc-scanning{flex-direction:column;align-items:flex-start}}
+@media (prefers-reduced-motion:no-preference){.sc-tile{transition:transform 200ms var(--ease)}.sc-tile:hover{transform:translateY(-2px)}}

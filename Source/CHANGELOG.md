@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.5.0 — 2026-12-22
+
+Smart Care: a CleanMyMac-style fast scan that can actually clean.
+
+- **Smart Scan** (new home screen) looks only where junk collects instead of walking the whole drive: user and Windows temp, thumbnail/icon cache, INetCache, DirectX/NVIDIA/AMD shader caches, Windows Update downloads, Delivery Optimization, error reports, crash dumps, old system and app logs, Chromium/Firefox browser caches, Teams/Discord/Slack/VS Code/Spotify/Zoom caches, Store app temp, developer package caches and the Recycle Bin. Categories run in parallel and finish in seconds on any drive size.
+- **My Clutter**: large and old files, installers and archives left in Downloads, and content-verified duplicates in your user folders. One copy of each duplicate is always kept.
+- **Clean** really cleans. Caches, temp files and logs are deleted file by file (files in use are skipped, links/junctions and cloud placeholders are never followed). Your own files go to the Recycle Bin. Freed space is counted from files actually removed. The browser sends only item ids; the server re-checks each one against its own list of known junk folders.
+- **Protection**: Microsoft Defender status with Run quick scan / Update definitions, camera/microphone/location permission shortcuts, and privacy items (recent files list, browsing history, cookies) that are never preselected.
+- **Performance**: maintenance tasks (flush DNS, optimize drives/TRIM, component store cleanup, SFC, DISM repair, restart Windows Search, reset Store cache) with Run buttons; admin tasks open a visible elevated window. Startup apps can be switched off and on the same way Task Manager does it.
+- **Applications**: Uninstaller (opens each app's own uninstaller) and Updater (checks winget on demand, updates in a visible winget window).
+- Full-audit maintenance cards now have Run buttons next to Copy.
+- New CLI: `reconspace smart-scan [--clean] [--dry-run] [--json FILE]`.
+
+Full audit speed:
+
+- Scanner hot loop rewritten (no pathlib, no per-file objects unless retained, no per-directory stat/normalisation). Same output, about 3x faster (120k files: 1.11 s to 0.37 s on the build host).
+- Host inventory now runs in background threads while the drive walk runs. Cheap CIM queries share one PowerShell process; other collectors run 8 at a time; Cancel stops new launches immediately.
+- winget, DISM /AnalyzeComponentStore, pnputil driver store, docker buildx and Win32_PnPSignedDriver run only in the Forensics profile. Default profile is now Standard.
+- With a simulated 1 s per PowerShell/CLI launch, a Standard audit of a small folder went from 64 s to 4 s, and Deep from 72 s to 5 s.
+
 ## 1.4.0 — 2026-10-08
 
 - Researched official Smart Care, Applications and My Clutter workflows; saved CARE_FLOW_PLAN.md before implementation.

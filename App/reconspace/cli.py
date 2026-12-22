@@ -82,10 +82,45 @@ def _write_requested(path: str, content: str) -> None:
     print(destination)
 
 
+def _smart_scan_command(args) -> None:
+    from . import careactions, smartcare
+    from .report import format_bytes as human_bytes
+
+    def show(p: dict) -> None:
+        print(f"  [{p.get('done', 0)}/{p.get('total', 0)}] {p.get('detail', '')}", file=sys.stderr)
+
+    result = smartcare.run_smart_scan(progress=show)
+    print(f"Smart Scan finished in {result.duration_seconds:.1f}s")
+    for cat in result.categories:
+        if not cat.items:
+            continue
+        chosen = sum(it.size_bytes for it in cat.items if it.selected)
+        print(f"  {cat.label:<34} {human_bytes(cat.size_bytes):>10}  selected {human_bytes(chosen):>10}  ({cat.action})")
+    if args.json_out:
+        with open(args.json_out, "w", encoding="utf-8") as fh:
+            json.dump(result.to_dict(), fh, indent=2)
+        print(f"Wrote {args.json_out}")
+    if not args.clean:
+        return
+    ids = [it.id for cat in result.categories for it in cat.items if it.selected and it.action != "manual" and not it.keep]
+    total = sum(it.size_bytes for cat in result.categories for it in cat.items if it.id in set(ids))
+    if not ids:
+        print("Nothing is preselected for cleaning.")
+        return
+    if not args.dry_run and not args.yes:
+        answer = input(f"Clean {len(ids)} preselected item(s), about {human_bytes(total)}? Caches are deleted; your files go to the Recycle Bin. [y/N] ")
+        if answer.strip().lower() not in {"y", "yes"}:
+            print("Nothing was changed.")
+            return
+    out = careactions.clean_selected(result, ids, dry_run=args.dry_run)
+    verb = "Would free" if args.dry_run else "Freed"
+    print(f"{verb} {human_bytes(out['freed_bytes'])}; recycled {human_bytes(out['recycled_bytes'])}; {out['skipped_files']} file(s) in use were skipped.")
+
+
 def _main() -> None:
     parser = argparse.ArgumentParser(
         prog="reconspace",
-        description="Read-only Windows storage, software, ownership and tooling reconnaissance.",
+        description="Windows storage care: fast Smart Scan cleanup plus a read-only full audit.",
     )
     sub = parser.add_subparsers(dest="command")
 
@@ -93,9 +128,15 @@ def _main() -> None:
     serve_p.add_argument("--port", type=_port, default=8765)
     serve_p.add_argument("--no-browser", action="store_true")
 
+    smart_p = sub.add_parser("smart-scan", help="Fast targeted junk/clutter scan (seconds); optionally clean the preselected items")
+    smart_p.add_argument("--json", dest="json_out", default="", help="Write the Smart Scan result to this JSON file")
+    smart_p.add_argument("--clean", action="store_true", help="Clean the preselected items after scanning")
+    smart_p.add_argument("--dry-run", action="store_true", help="With --clean: report what would be cleaned without changing anything")
+    smart_p.add_argument("--yes", action="store_true", help="With --clean: do not ask for confirmation")
+
     scan_p = sub.add_parser("scan", help="Run a terminal audit")
     scan_p.add_argument("--root", default="C:\\")
-    scan_p.add_argument("--profile", choices=sorted(PROFILE_DEFAULTS), default="deep")
+    scan_p.add_argument("--profile", choices=sorted(PROFILE_DEFAULTS), default="standard")
     scan_p.add_argument("--duplicate-min-mb", type=_duplicate_mb, default=None, help="Override profile duplicate minimum threshold")
     scan_p.add_argument("--duplicate-max-mb", type=_duplicate_mb, default=None, help="Override profile duplicate maximum hash size")
     scan_p.add_argument("--hash-stateful-files", action="store_true", help="Expert opt-in: hash VM/forensic/dump formats for duplicates (heavy I/O)")
@@ -193,6 +234,10 @@ def _main() -> None:
         parser.error("--duplicate-max-mb must be greater than or equal to --duplicate-min-mb")
     if args.command in {None, "serve"}:
         serve("127.0.0.1", getattr(args, "port", 8765), not getattr(args, "no_browser", False))
+        return
+
+    if args.command == "smart-scan":
+        _smart_scan_command(args)
         return
 
     if args.command == "doctor":
