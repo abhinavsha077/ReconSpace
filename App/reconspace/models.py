@@ -32,6 +32,14 @@ class Finding:
     priority_score: float = 0.0
     age_days: float | None = None
     category_group: str = ""
+    tier: int = 2
+
+    def __post_init__(self) -> None:
+        if self.tier == 2:
+            if self.disposition == "probably_safe_cleanup":
+                self.tier = 1
+            elif self.disposition in {"intentional_tooling", "do_not_touch", "informational"}:
+                self.tier = 3
 
 
 @dataclass(slots=True)
@@ -72,6 +80,8 @@ class DuplicateGroup:
     allocated_bytes_total: int | None = None
     reclaimable_basis: str = "logical"
     note: str = ""
+    recommended_keep: str = ""
+    recyclable_paths: list[str] = field(default_factory=list)
 
 
 @dataclass(slots=True)
@@ -255,6 +265,7 @@ class ScanStats:
     metadata_candidate_files_retained: int = 0
     metadata_candidate_files_omitted: int = 0
     scan_rate_files_per_second: float = 0.0
+    scan_method: str = "folders"
 
 
 @dataclass(slots=True)

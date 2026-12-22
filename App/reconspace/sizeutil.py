@@ -2,6 +2,14 @@ from __future__ import annotations
 
 import os
 
+if os.name == "nt":
+    import ctypes
+    from ctypes import wintypes
+
+    _kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    _kernel32.GetCompressedFileSizeW.argtypes = [wintypes.LPCWSTR, ctypes.POINTER(wintypes.DWORD)]
+    _kernel32.GetCompressedFileSizeW.restype = wintypes.DWORD
+
 
 def allocated_size(path: str, logical_size: int | None = None) -> int | None:
     """Return physical/allocated file bytes when the OS exposes them.
@@ -11,20 +19,13 @@ def allocated_size(path: str, logical_size: int | None = None) -> int | None:
     """
     if os.name == "nt":
         try:
-            import ctypes
-            from ctypes import wintypes
-
-            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-            fn = kernel32.GetCompressedFileSizeW
-            fn.argtypes = [wintypes.LPCWSTR, ctypes.POINTER(wintypes.DWORD)]
-            fn.restype = wintypes.DWORD
             high = wintypes.DWORD(0)
             ctypes.set_last_error(0)
-            low = fn(path, ctypes.byref(high))
+            low = _kernel32.GetCompressedFileSizeW(path, ctypes.byref(high))
             if low == 0xFFFFFFFF and ctypes.get_last_error() != 0:
                 return None
             return (int(high.value) << 32) | int(low)
-        except (OSError, AttributeError, ValueError):
+        except (OSError, ValueError):
             return None
 
     try:

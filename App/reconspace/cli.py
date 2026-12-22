@@ -5,10 +5,17 @@ import json
 import sys
 from pathlib import Path
 
+from .actions import (
+    build_action_plan,
+    execute_action_plan,
+    rollback_action_ledger,
+    export_fleet_intune,
+)
 from .ai_advisor import (
     AIProviderConfig,
     ai_review_to_json,
     build_advisor_prompt,
+    detect_available_clis,
     query_ai_advisor,
     render_ai_review_markdown,
 )
@@ -82,61 +89,54 @@ def _write_requested(path: str, content: str) -> None:
     print(destination)
 
 
-def _smart_scan_command(args) -> None:
-    from . import careactions, smartcare
-    from .report import format_bytes as human_bytes
+def _clean(args: argparse.Namespace) -> None:
+    from . import quickclean
+    from .plan import _bytes
+    from .runner import empty_recycle_bin
 
-    def show(p: dict) -> None:
-        print(f"  [{p.get('done', 0)}/{p.get('total', 0)}] {p.get('detail', '')}", file=sys.stderr)
-
-    result = smartcare.run_smart_scan(progress=show)
-    print(f"Smart Scan finished in {result.duration_seconds:.1f}s")
-    for cat in result.categories:
-        if not cat.items:
-            continue
-        chosen = sum(it.size_bytes for it in cat.items if it.selected)
-        print(f"  {cat.label:<34} {human_bytes(cat.size_bytes):>10}  selected {human_bytes(chosen):>10}  ({cat.action})")
-    if args.json_out:
-        with open(args.json_out, "w", encoding="utf-8") as fh:
-            json.dump(result.to_dict(), fh, indent=2)
-        print(f"Wrote {args.json_out}")
-    if not args.clean:
-        return
-    ids = [it.id for cat in result.categories for it in cat.items if it.selected and it.action != "manual" and not it.keep]
-    total = sum(it.size_bytes for cat in result.categories for it in cat.items if it.id in set(ids))
-    if not ids:
-        print("Nothing is preselected for cleaning.")
-        return
-    if not args.dry_run and not args.yes:
-        answer = input(f"Clean {len(ids)} preselected item(s), about {human_bytes(total)}? Caches are deleted; your files go to the Recycle Bin. [y/N] ")
-        if answer.strip().lower() not in {"y", "yes"}:
-            print("Nothing was changed.")
+    found = quickclean.scan()
+    wanted = {x.strip() for x in args.items.split(",") if x.strip()}
+    chosen = [i for i in found["items"] if (i["id"] in wanted if wanted else i["recommended"]) and i["available"]]
+    if not args.confirm:
+        if args.json:
+            print(json.dumps(found, indent=2, ensure_ascii=False))
             return
-    out = careactions.clean_selected(result, ids, dry_run=args.dry_run)
-    verb = "Would free" if args.dry_run else "Freed"
-    print(f"{verb} {human_bytes(out['freed_bytes'])}; recycled {human_bytes(out['recycled_bytes'])}; {out['skipped_files']} file(s) in use were skipped.")
+        picked = {i["id"] for i in chosen}
+        for item in found["items"]:
+            note = f"close {', '.join(item['close_first'])} first" if item["close_first"] else "needs administrator" if not item["available"] else ""
+            print(f"[{'x' if item['id'] in picked else ' '}] {_bytes(item['size_bytes']):>10}  {item['id']:<32} {item['title']}{f'  ({note})' if note else ''}")
+        print(f"\n{_bytes(sum(i['size_bytes'] for i in chosen))} selected. Add --confirm to move it to the Recycle Bin.")
+        return
+    result = quickclean.clean([i["id"] for i in chosen], confirm=True)
+    if result["ok"] and args.empty_recycle_bin:
+        ok, freed, message = empty_recycle_bin(confirm=True)
+        result["recycle_bin_emptied"] = {"ok": ok, "freed_bytes": freed, "message": message}
+    if args.json:
+        print(json.dumps(result, indent=2, ensure_ascii=False))
+    elif not result["ok"]:
+        print(result["error"])
+    else:
+        for action in result["actions"]:
+            print(f"{action['title']}: {action['detail']}")
+        print(f"\n{_bytes(result['moved_bytes'])} moved to the Recycle Bin.", result.get("recycle_bin_emptied", {}).get("message", ""))
+    if not result["ok"]:
+        raise SystemExit(1)
 
 
 def _main() -> None:
     parser = argparse.ArgumentParser(
         prog="reconspace",
-        description="Windows storage care: fast Smart Scan cleanup plus a read-only full audit.",
+        description="Windows storage audit, cleanup and optimization. Audits only read; changes need --confirm.",
     )
     sub = parser.add_subparsers(dest="command")
 
-    serve_p = sub.add_parser("serve", help="Open the local read-only dashboard")
+    serve_p = sub.add_parser("serve", help="Open the local dashboard")
     serve_p.add_argument("--port", type=_port, default=8765)
     serve_p.add_argument("--no-browser", action="store_true")
 
-    smart_p = sub.add_parser("smart-scan", help="Fast targeted junk/clutter scan (seconds); optionally clean the preselected items")
-    smart_p.add_argument("--json", dest="json_out", default="", help="Write the Smart Scan result to this JSON file")
-    smart_p.add_argument("--clean", action="store_true", help="Clean the preselected items after scanning")
-    smart_p.add_argument("--dry-run", action="store_true", help="With --clean: report what would be cleaned without changing anything")
-    smart_p.add_argument("--yes", action="store_true", help="With --clean: do not ask for confirmation")
-
     scan_p = sub.add_parser("scan", help="Run a terminal audit")
     scan_p.add_argument("--root", default="C:\\")
-    scan_p.add_argument("--profile", choices=sorted(PROFILE_DEFAULTS), default="standard")
+    scan_p.add_argument("--profile", choices=sorted(PROFILE_DEFAULTS), default="deep")
     scan_p.add_argument("--duplicate-min-mb", type=_duplicate_mb, default=None, help="Override profile duplicate minimum threshold")
     scan_p.add_argument("--duplicate-max-mb", type=_duplicate_mb, default=None, help="Override profile duplicate maximum hash size")
     scan_p.add_argument("--hash-stateful-files", action="store_true", help="Expert opt-in: hash VM/forensic/dump formats for duplicates (heavy I/O)")
@@ -214,15 +214,43 @@ def _main() -> None:
     exec_plan_p.add_argument("--output", help="Optional path to write JSON execution audit log")
 
     ai_p = sub.add_parser("ai-review", help="Generate AI audit recommendations and review from an exported report")
-    ai_p.add_argument("report", help="Path to exported ReconSpace JSON report")
-    ai_p.add_argument("--provider", choices=("openai", "anthropic", "gemini", "ollama", "heuristic", "mock"), default="heuristic", help="AI provider (default: heuristic)")
+    ai_p.add_argument("report", nargs="?", default="", help="Path to exported ReconSpace JSON report (optional if using --detect-clis)")
+    ai_p.add_argument(
+        "--provider",
+        choices=(
+            "openai", "anthropic", "gemini", "ollama", "heuristic", "mock",
+            "codex", "codex-cli", "antigravity", "ags", "antigravity-cli", "ags-cli",
+            "gemini-cli", "claude-cli", "custom-cli"
+        ),
+        default="heuristic",
+        help="AI provider (default: heuristic). Use 'codex', 'antigravity' or 'ags' for local zero-API-key CLI agents.",
+    )
     ai_p.add_argument("--api-key", default="", help="API key for selected cloud provider (or set via OPENAI_API_KEY, ANTHROPIC_API_KEY, etc.)")
     ai_p.add_argument("--model", default="", help="Model identifier override")
     ai_p.add_argument("--endpoint", default="", help="Custom HTTP endpoint override (e.g. for Ollama or LocalAI)")
+    ai_p.add_argument("--cli-path", default="", help="Executable path or command for CLI AI provider (e.g. codex, antigravity, ags)")
+    ai_p.add_argument("--cli-args", default="", help="Additional command line arguments passed to CLI AI provider")
+    ai_p.add_argument("--detect-clis", action="store_true", help="List detected local AI CLI agents and tools on this machine")
+    ai_p.add_argument("--no-fallback", action="store_true", help="Do not fall back to offline heuristic review if CLI or API fails")
     ai_p.add_argument("--no-redact", action="store_true", help="Opt out of automatic PII redaction (redaction is ON by default)")
     ai_p.add_argument("--prompt-only", action="store_true", help="Print sanitized prompt without making external API calls")
     ai_p.add_argument("--json", action="store_true", help="Output structured recommendations as JSON")
     ai_p.add_argument("--output", help="Optional path to write output (Markdown or JSON)")
+
+    clean_p = sub.add_parser("clean", help="Measure temporary files and app caches, and optionally recycle them")
+    clean_p.add_argument("--items", default="", help="Comma-separated item IDs (default: recommended items)")
+    clean_p.add_argument("--confirm", action="store_true", help="Move the items to the Recycle Bin. Without this, only a list is shown")
+    clean_p.add_argument("--empty-recycle-bin", action="store_true", help="With --confirm: permanently empty the whole Recycle Bin afterwards")
+    clean_p.add_argument("--json", action="store_true", help="Output JSON")
+
+    opt_p = sub.add_parser("optimize", help="Generate or execute hardware-aware system optimizations and debloat")
+    opt_p.add_argument("--dry-run", action="store_true", default=False, help="Simulate optimization actions without modifying system")
+    opt_p.add_argument("--confirm", action="store_true", default=False, help="Explicit confirmation to execute optimization actions")
+    opt_p.add_argument("--rollback", default="", help="Rollback previously applied actions using a signed ledger ID or path")
+    opt_p.add_argument("--export-intune", default="", help="Export standalone Intune Proactive Remediation ZIP package")
+    opt_p.add_argument("--items", default="", help="Comma-separated action IDs to execute (default: recommended items)")
+    opt_p.add_argument("--json", action="store_true", help="Output result as JSON")
+    opt_p.add_argument("--output", help="Write JSON output to file")
 
     args = parser.parse_args()
     if (
@@ -236,8 +264,52 @@ def _main() -> None:
         serve("127.0.0.1", getattr(args, "port", 8765), not getattr(args, "no_browser", False))
         return
 
-    if args.command == "smart-scan":
-        _smart_scan_command(args)
+    if args.command == "clean":
+        _clean(args)
+        return
+
+    if args.command == "optimize":
+        if args.export_intune:
+            out_zip = Path(args.export_intune)
+            export_fleet_intune(out_zip)
+            print(f"Intune remediation pack exported to: {out_zip}")
+            return
+
+        if args.rollback:
+            res = rollback_action_ledger(args.rollback, allow_path=True)
+            out_str = json.dumps(res, indent=2, ensure_ascii=False)
+            if args.output:
+                _write_requested(args.output, out_str)
+            else:
+                print(out_str)
+            return
+
+        plan = build_action_plan()
+        if not args.confirm and not args.dry_run:
+            # Plan only mode
+            if args.json:
+                out_str = json.dumps(plan, indent=2, ensure_ascii=False)
+            else:
+                out_str = f"ReconSpace Action Plan (v{plan.get('version')}) - {len(plan.get('items', []))} items ready.\nUse --dry-run or --confirm to execute."
+            if args.output:
+                _write_requested(args.output, out_str)
+            else:
+                print(out_str)
+            return
+
+        approved = [x.strip() for x in args.items.split(",") if x.strip()] if args.items else None
+        res = execute_action_plan(
+            plan,
+            dry_run=args.dry_run or not args.confirm,
+            confirm=args.confirm,
+            approved_ids=approved,
+            create_restore_point=args.confirm,
+        )
+        out_str = json.dumps(res, indent=2, ensure_ascii=False)
+        if args.output:
+            _write_requested(args.output, out_str)
+        else:
+            print(out_str)
         return
 
     if args.command == "doctor":
@@ -340,6 +412,23 @@ def _main() -> None:
         return
 
     if args.command == "ai-review":
+        if args.detect_clis:
+            clis = detect_available_clis()
+            if args.json:
+                print(json.dumps(clis, indent=2))
+            else:
+                print("ReconSpace AI Advisor — Detected Local AI CLI Agents & Tools:")
+                for item in clis:
+                    status = "[✓] Available" if item["available"] else "[ ] Not Found"
+                    loc = f" -> {item['path']}" if item["path"] else ""
+                    print(f"  {status:14} {item['name']:25}{loc}")
+                    print(f"                 {item['description']}")
+            return
+
+        if not args.report:
+            print("Error: 'report' path argument is required unless using --detect-clis", file=sys.stderr)
+            raise SystemExit(2)
+
         rep = load_report(args.report)
         if args.prompt_only:
             system_prompt, user_prompt, summary = build_advisor_prompt(rep, redact=not args.no_redact)
@@ -355,6 +444,9 @@ def _main() -> None:
             api_key=args.api_key,
             model=args.model,
             endpoint=args.endpoint,
+            cli_command=args.cli_path,
+            cli_args=args.cli_args,
+            fallback_to_heuristic=not args.no_fallback,
         )
         res = query_ai_advisor(rep, config=cfg, redact=not args.no_redact)
         if args.json:

@@ -2,7 +2,9 @@
 # lets it import the ReconSpace engine that electron-builder copies next to it
 # (resources/engine/reconspace). Run on Windows before "npm run dist:win".
 param(
-  [string]$Version = "3.12.8"
+  [string]$Version = "3.14.11",
+  # From https://www.python.org/downloads/release/python-31411/ - change both together.
+  [string]$Sha256 = "52b9775fe08eb7344068fb2ea161482cd78fdccbbe921603271cd60aaaec5964"
 )
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
@@ -14,7 +16,8 @@ if (Test-Path $target) { Remove-Item -Recurse -Force $target }
 New-Item -ItemType Directory -Force -Path $target | Out-Null
 Write-Host "Downloading $url"
 Invoke-WebRequest -Uri $url -OutFile $zip -UseBasicParsing
-Write-Host ("SHA256 " + (Get-FileHash $zip -Algorithm SHA256).Hash)
+$actual = (Get-FileHash $zip -Algorithm SHA256).Hash
+if ($actual -ne $Sha256) { Remove-Item $zip; throw "Python download has SHA256 $actual, expected $Sha256" }
 Expand-Archive -Path $zip -DestinationPath $target -Force
 
 # The ._pth file fixes sys.path for embedded Python. ".." is resources\engine,

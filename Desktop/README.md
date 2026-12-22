@@ -6,7 +6,8 @@ A native Windows window for ReconSpace with the same Smart Care UI, Windows 11 a
 
 - `main.js` opens one window (acrylic material on Windows 11 22H2+, solid dark glass on older Windows) and shows `splash.html` while the engine starts.
 - The engine is the same Python code as the web dashboard (`../Source/reconspace`). It runs hidden, bound to `127.0.0.1` on a random port with a per-launch token, and the window only loads that address. Links to other sites open in your browser.
-- The installer bundles the official embeddable Python, so users do not need Python installed. Installs per user (no admin needed); admin-only maintenance tasks ask for permission when you run them.
+- The installer bundles the official embeddable Python, so users do not need Python installed. Installs per user (no admin needed); cleaning Windows' own folders needs ReconSpace restarted as administrator.
+- Closing the window stops the engine. Uninstallers and app updates it opened keep running.
 
 ## Build the installer (on Windows)
 
@@ -17,7 +18,7 @@ cd Desktop
 build-windows.bat
 ```
 
-Output: `Desktop\dist\ReconSpace-Setup-1.5.0.exe`.
+Output: `Desktop\dist\ReconSpace-Setup-1.8.0.exe`.
 
 Or run the **Windows desktop installer** GitHub Actions workflow by hand (Actions tab > Run workflow) and download the installer from the run's artifacts.
 

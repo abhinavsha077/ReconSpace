@@ -1,34 +1,134 @@
 # Changelog
 
-## 1.5.0 — 2026-12-22
+## 1.8.0 — 2026-12-22
 
-Smart Care: a CleanMyMac-style fast scan that can actually clean, now also as a Windows desktop app.
+### Added
 
-Windows desktop app (`Desktop/`):
+- **Smart Care**, the new first page. It checks temporary files, app caches and logs, finds large, old and duplicate files, and shows Defender status, app permissions and app updates. No whole-drive audit is needed.
+- **Windows app and installer** (`Desktop/`). ReconSpace runs in its own window, and Python does not need to be installed.
+- Before cleaning, Smart Care lists every location it will touch, and warns about signing out, clearing history, OneDrive files and a Recycle Bin that is too small.
 
-- Native window built with Electron: Windows 11 acrylic glass behind the whole app, its own title bar with the standard Windows buttons, an animated start-up screen, single instance, and no browser tab or address bar. Older Windows gets a solid dark window with the same glass panels.
-- Same UI and engine as the dashboard: the Python engine runs hidden on 127.0.0.1 with a random port and per-launch token, and the window only loads that. Links to other sites open in your browser.
-- Installer (NSIS): per-user install without admin, choose folder, Start menu and desktop shortcuts, uninstaller. Bundles the official embeddable Python, so Python does not need to be installed. Build with `Desktop\build-windows.bat` or the manual "Windows desktop installer" GitHub Actions workflow.
-- New look for Smart Care: a single hero with a round Scan button, a scanning orb with progress and module lights, five result tiles with a round Run button, a cleaning state and an animated "All done" check. Numbers count up, tiles rise in, and the scan orb keeps animating smoothly while results update. All motion follows the Motion setting and Windows' reduced-motion setting.
-- The full-audit setup moved to Scan settings so the home screen has one clear action.
+### Changed
 
-- **Smart Scan** (new home screen) looks only where junk collects instead of walking the whole drive: user and Windows temp, thumbnail/icon cache, INetCache, DirectX/NVIDIA/AMD shader caches, Windows Update downloads, Delivery Optimization, error reports, crash dumps, old system and app logs, Chromium/Firefox browser caches, Teams/Discord/Slack/VS Code/Spotify/Zoom caches, Store app temp, developer package caches and the Recycle Bin. Categories run in parallel and finish in seconds on any drive size.
-- **My Clutter**: large and old files, installers and archives left in Downloads, and content-verified duplicates in your user folders. One copy of each duplicate is always kept.
-- **Clean** really cleans. Caches, temp files and logs are deleted file by file (files in use are skipped, links/junctions and cloud placeholders are never followed). Your own files go to the Recycle Bin. Freed space is counted from files actually removed. The browser sends only item ids; the server re-checks each one against its own list of known junk folders.
-- **Protection**: Microsoft Defender status with Run quick scan / Update definitions, camera/microphone/location permission shortcuts, and privacy items (recent files list, browsing history, cookies) that are never preselected.
-- **Performance**: maintenance tasks (flush DNS, optimize drives/TRIM, component store cleanup, SFC, DISM repair, restart Windows Search, reset Store cache) with Run buttons; admin tasks open a visible elevated window. Startup apps can be switched off and on the same way Task Manager does it.
-- **Applications**: Uninstaller (opens each app's own uninstaller) and Updater (checks winget on demand, updates in a visible winget window).
-- Full-audit maintenance cards now have Run buttons next to Copy.
-- New CLI: `reconspace smart-scan [--clean] [--dry-run] [--json FILE]`.
+- New look. Each section has its own colour and illustration, and its landing page has one Scan button that runs Smart Care and opens that section. The full audit is a link beside it.
+- The menu is grouped into the six care sections and Tools. Display controls moved to Scan settings.
+- Pages fit the window down to 980x640. Long lists scroll inside their own panel.
+- Smart Care replaces Quick Clean in the menu. The Quick Clean page still opens at `#quick`, and `reconspace clean` is unchanged.
+- `--port 0` asks for any free port.
 
-Full audit speed:
+### Safety
 
-- Scanner hot loop rewritten (no pathlib, no per-file objects unless retained, no per-directory stat/normalisation). Same output, about 3x faster (120k files: 1.11 s to 0.37 s on the build host).
-- Host inventory now runs in background threads while the drive walk runs. Cheap CIM queries share one PowerShell process; other collectors run 8 at a time; Cancel stops new launches immediately.
-- winget, DISM /AnalyzeComponentStore, pnputil driver store, docker buildx and Win32_PnPSignedDriver run only in the Forensics profile. Default profile is now Standard.
-- With a simulated 1 s per PowerShell/CLI launch, a Standard audit of a small folder went from 64 s to 4 s, and Deep from 72 s to 5 s.
+The Smart Care first published as 1.5.0 on GitHub was rebuilt on the 1.7 cleaner:
 
-## 1.4.0 — 2026-10-08
+- Everything goes to the Recycle Bin. That version deleted caches permanently.
+- Emptying the Recycle Bin is never selected for you and always asks separately.
+- One copy of a file stays even when it is picked in several lists.
+- A file that was just copied or unpacked is treated as new, even if its modified date is old.
+- Caches of open apps are left alone, and files that changed after the scan are skipped.
+- Closing the Windows app no longer stops uninstallers and updates it opened.
+
+## 1.7.0 — 2026-12-13
+
+### Added
+
+- **Apps & Startup** page. Choose what starts with Windows, using the same switches as Task Manager, so nothing is deleted. Covers registry entries, Startup folders and Store apps.
+- Uninstall desktop and Store apps. Desktop apps are removed by their own uninstaller. Afterwards ReconSpace can find folders named exactly after the app and move them to the Recycle Bin.
+- **History**: every cleanup, uninstall and setting change, with the space really freed.
+- When run as administrator on a hard disk, a whole-drive audit reads the NTFS file table instead of opening every folder. Its result is compared with Windows' own listing, and the normal scan is used if they differ. Earlier documents listed this as finished; only drive statistics existed.
+
+### Changed
+
+- Quick Clean shows results as they are measured. The first results took about 10 seconds when a large developer cache was present, and now take under one.
+- Hard-disk scans list more folders at once, about a quarter faster when measured.
+
+### Fixed
+
+- The AI Advisor asked for a retired Claude model with a setting current models reject, and for an old Gemini model. Both were updated, along with the OpenAI default, and the time limit was raised.
+- Refused or cut-off Claude answers are explained instead of failing with a parsing error.
+- The Gemini key is sent in a header, not in the web address.
+- Switching AI provider clears the key, model and address of the previous one, so they are never sent to another company.
+- Visual Studio Code's own cache is suggested like other app caches.
+
+## 1.6.0 — 2026-12-13
+
+### Fixed: cleaning
+
+- Cleaning a duplicate group sent **every** copy to the Recycle Bin, including the original. One copy is now always kept, checked in both the page and the server.
+- The review screen could recycle an installed app's program folder, a startup entry's file or a whole top-level folder. Those rows are now plan-only.
+- The cleaner did not recognise NTFS junctions, and accepted AppData roots, browser profiles, credential folders, other users' files, and folders containing ReconSpace or Windows itself.
+- Files too large for the Recycle Bin, or on drives where it is off, would have been deleted permanently. They are now left alone.
+- "User temporary files" could not be cleaned, because one open file blocked the whole folder. TEMP is now emptied item by item. Windows Temp, Update downloads and error reports were always refused and now work for administrators.
+- The page said space was "freed" when files had only moved to the Recycle Bin. It now says so, and offers to empty it.
+- Open apps are detected by whole folder names; before, any path containing "code" counted as VS Code.
+
+### Fixed: optimizer and undo
+
+- Optimizer, Benchmark, debloat toggles and maintenance buttons failed on every click, because the page sent an empty or undefined session token.
+- The server ignored `confirm`, and treated an empty selection as "apply everything". Both are now refused.
+- An edited plan could write any registry value. Only ReconSpace's own catalog is executed now.
+- The classic context menu tweak wrote a value literally named "(Default)" and had no effect.
+- Undo saved only after everything finished, corrupted binary and expandable values, reported success when steps failed, and accepted any file path. All fixed.
+- Setting services to Manual switched disabled ones, such as Remote Registry, back on. Services are never made to start more often.
+- The pagefile change is blocked when it could fill the system drive or when the pagefile is already on another drive.
+- Debloat undo now restores the previous state. It used to write a guessed default, and its .reg backups could not be imported.
+- "Restart Windows Search" and "TRIM" reported success without doing anything. The Intune export crashed, and its scripts set an invalid pagefile path.
+- Settings that need no administrator rights can be applied without them.
+
+### Fixed: findings
+
+- Hard links were never detected on Windows, and duplicate totals always showed 0.
+- Cursor chat history, Ollama model manifests and Hugging Face models were labelled safe to clean. They no longer are.
+- Installer and archive matching no longer pairs files on coincidental words. Drives on dynamic disks are recognised as hard disks.
+
+### Added
+
+- Quick Clean page and `reconspace clean`, covering every browser profile.
+- Empty Recycle Bin with its own confirmation, quick-fix buttons, and "Restart as administrator".
+
+### Faster
+
+- Folders are listed on several threads, per-file work is reduced, and Windows checks run in parallel during the disk scan.
+- Storage checks reuse the scan instead of walking the drive five more times.
+- The Optimizer detects hardware natively instead of starting PowerShell.
+
+### Removed
+
+- The unused all-users registry writer, which changed other accounts without an undo record.
+
+## 1.5.0 — 2026-11-04
+
+### Reversible System Optimizer, Action Engine, and Fleet Remediation Suite
+
+- **Reversible Action Engine (`reconspace.actions`)**:
+  - Implemented modular, pre-flight safety gated action execution engine for Windows.
+  - Preflight safety checks verify Administrator elevation, battery charge level (minimum 20% required for laptop battery safety), and create automatic Windows System Restore Points (`Checkpoint-Computer`) and fallback registry hive exports (`reg.exe export`).
+  - Cryptographic inverse rollback ledger (`ReversibleLedger`) records exact pre-existing states and compiles LIFO inverse rollback actions with SHA-256 signature integrity verification.
+  - Added 1-click rollback functionality: restoring modified registry values, restoring previous service startup types, and tracking ledger history.
+- **Hardware-Aware System Tuning (`reconspace.actions.system_tuning`)**:
+  - Dynamic hardware profiling detecting physical RAM in bytes, SSD vs HDD media, and Laptop vs Desktop form factors.
+  - Dynamically configures `SvcHostSplitThresholdInKB` to match physical RAM, preventing service crash cascades without excessive memory consumption.
+  - Sizes `PagingFiles` directly in registry based on SSD/HDD and RAM characteristics without relying on fragile WMI Win32_PageFileSetting.
+  - Disables desktop hibernation to reclaim GBs while preserving laptop battery hibernation.
+  - Applies system responsiveness, long paths enablement, HAGS GPU scheduling, and network throttling optimizations.
+- **Protected Service Management (`reconspace.actions.service_manager`)**:
+  - Safe configuration of background telemetry and superfluous services (`RetailDemo`, `DiagTrack`, `XboxGpuSqm`, `AppVClient`).
+  - Strictly preserves security and system invariants: protected list covers `WinDefend`, `AppIDSvc`, `RpcSs`, `EventLog`, `MpsSvc`, etc.
+  - Graceful handling of access-denied services without crashing or stalling.
+- **Debloat & Multi-User Registry Tweaks (`reconspace.actions.debloat_registry`)**:
+  - Restores classic context menu (`InprocServer32`), enables Taskbar End Task, sets Explorer to "This PC", disables Bing search, disables Windows Recall AI capture, and disables Content Delivery Manager ads.
+- **Safe Disk Cleanup & Office Immunity (`reconspace.actions.disk_cleanup`)**:
+  - DISM component store cleanup (`/Online /Cleanup-Image /StartComponentCleanup`) with 30-minute safety timeout.
+  - User crash dumps, delivery optimization logs, and browser shader cache cleanup.
+  - Strict immunity for `OfficeFileCache` to prevent Microsoft 365 / OneDrive unsynced file loss.
+  - All file cleanup delegates to Windows Recycle Bin via `SHFileOperationW` with `FOF_ALLOWUNDO`.
+- **Fleet Intune Proactive Remediation Exporter (`reconspace.actions.intune_exporter`)**:
+  - Compiles standalone `Detection.ps1` and `Remediation.ps1` with exit code contracts (0 for compliant, 1 for detection failure / remediation needed).
+  - Bundles scripts with a comprehensive `DEPLOYMENT_GUIDE.md` into an exportable ZIP ready for Microsoft Intune / Endpoint Manager.
+- **UI & CLI Integration**:
+  - Added interactive "Optimizer" rail item with real-time hardware status hero card, category filters, live search, item selection checkboxes, dry-run simulation, execution progress drawer, and rollback history viewer.
+  - Added CLI `reconspace optimize` subcommand with `--dry-run`, `--confirm`, `--items`, `--rollback`, and `--export-intune`.
+  - Added authenticated backend endpoints `/api/actions/plan`, `/api/actions/apply`, `/api/actions/rollback`, `/api/actions/ledgers`, and `/api/actions/export-intune`.
+
 
 - Researched official Smart Care, Applications and My Clutter workflows; saved CARE_FLOW_PLAN.md before implementation.
 - Added focused module summaries, category review, bounded 60-row pagination, search, an evidence inspector and cross-category selection.

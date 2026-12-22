@@ -1,44 +1,58 @@
-# ReconSpace Safety Model — 1.5
+# ReconSpace Safety Model — 1.8
 
-## 1.5: two layers
+## Two separate parts
 
-ReconSpace now has two layers with different rules:
+**The audit only reads.** Scanning, hashing, reports and benchmark checks never change the PC. The safety tests enforce this for every module except the ones named below.
 
-1. **Full audit** (`engine.py`, `scanner.py`, collectors, rules, reports): still read-only. Everything below under "Primary invariant" applies to it unchanged.
-2. **Smart Care actions** (`careactions.py`, `carehost.py`, `/api/care/*`, `reconspace smart-scan --clean`): user-started and user-confirmed. These are the only modules allowed to remove files or change settings, and the safety suite enforces that.
+**Changes are separate and opt-in.** They happen only after you select items and confirm, one change at a time:
 
-Smart Care guarantees:
+| Module | What it may change |
+|---|---|
+| `runner.py` | Move files to the Recycle Bin. Empty the Recycle Bin, with its own confirmation |
+| `debloat.py` | The privacy and ads registry values listed in that file |
+| `maintenance.py` | Flush DNS, trim memory, restart Explorer or Search, TRIM the system SSD |
+| `startup.py` | Task Manager's on/off switch for startup items. Entries are never deleted |
+| `apps.py` | Start an app's own uninstaller, or remove a Store app for your account |
+| `history.py` | Add a line to ReconSpace's own history file |
+| `carehost.py` | Start a Defender scan or update, update one app with winget, open a Windows Settings page |
+| `actions/` | The registry values, services, hibernation and cleanup listed in the Optimizer |
 
-- The dashboard sends **item ids only**. Ids must belong to the scan the local server holds, and each junk folder is re-resolved from the built-in target list at clean time. Anything that no longer matches is rejected, not touched.
-- Junk is limited to known regenerable locations (temp, caches, logs, crash dumps, update downloads, Delivery Optimization, error reports). Files are deleted one by one with the same age and name filters the scan used. Temp files changed in the last 24 hours are never removed. The folder itself is never removed.
-- Links, junctions, reparse points and cloud placeholders are never followed or opened. Files in use are skipped and counted.
-- The user's own files (large/old, downloads, duplicates) only go to the **Recycle Bin**, only from the user's own folders, and only if size and modified time are unchanged since the scan. A duplicate group always keeps one copy.
-- Developer caches and privacy items (recent files list, history, cookies) are never preselected. Windows.old is never deleted by ReconSpace; the user is sent to Windows Storage settings.
-- Startup apps are switched off through Windows' `StartupApproved` keys, the same values Task Manager writes. Nothing is deleted and they can be switched back on.
-- Uninstall opens the application's own uninstaller; app updates open a visible winget window. Administrator maintenance tasks open a visible elevated window, so Windows asks for consent (UAC) every time.
-- Freed space is counted from files actually removed. Recycled bytes are reported separately because they still use disk space until the Recycle Bin is emptied.
+ReconSpace never prunes Docker, unregisters WSL, deletes restore points, or changes partitions, drivers, permissions or BitLocker.
 
+## What the cleaner refuses
 
-## Primary invariant
+Every cleanup in the app goes through `runner.clean_path`, which refuses:
 
-The full audit is a **read-only reconnaissance and planning engine**. It has no cleanup executor; Smart Care actions (above) are separate, explicit and user-confirmed.
+- Windows, Program Files, boot and recovery folders, and any folder that contains one of them;
+- Desktop, Documents, Pictures, Music, Videos and OneDrive, including when moved to another drive;
+- credential folders, whole browser profiles, other people's profiles, and the AppData root folders;
+- links and junctions, and anything reached through one that leads somewhere protected;
+- Git repositories, and anything containing a virtual disk, mailbox or password vault;
+- ReconSpace itself and its undo records;
+- caches of apps that are running;
+- files Windows would delete permanently: network and removable drives, a disabled Recycle Bin, or files larger than it can hold.
 
-The runtime does not provide functionality to:
+At least one copy of every duplicated file always stays. TEMP and Windows' own temporary folders are emptied, never removed, and recently used files in them are kept.
 
-- delete, unlink, truncate, shred, rename, move, or compress user/system files;
-- uninstall Win32/MSI/AppX applications;
-- write/delete Registry keys or values;
-- stop, disable, delete, or reconfigure services;
-- disable or delete scheduled tasks;
-- modify owners, ACLs, permissions, or file attributes;
-- prune Docker images, containers, build cache, or volumes;
-- unregister WSL distributions or directly modify their VHDX files;
-- delete VSS snapshots/restore points;
-- run component-store cleanup/reset operations;
-- disable hibernation/pagefile/Reserved Storage;
-- change partitions, BitLocker, storage pools, drivers, boot, recovery, or Windows Update state.
+## Smart Care
 
-The source-level safety suite scans for destructive Python APIs, mutating Windows/PowerShell/Docker/WSL/VSS/service/task command forms, dynamic rule execution, and mutating dashboard routes.
+Smart Care cleans through the same code. The page sends only item IDs from the scan the server holds, and only cache and temporary folders are selected for you. Three rules differ from the list above:
+
+- Large, old and duplicate files you tick yourself can be moved out of Downloads, Desktop, Documents, Videos, Pictures and Music. Each file must be unchanged since the scan and still be inside those folders.
+- Clearing cookies, browsing history or recent files moves only those named files. Bookmarks and passwords are never touched.
+- Nothing is cleaned from Smart Care that Windows could not put in the Recycle Bin.
+
+## Apps
+
+Removing an app needs its own confirmation. The page sends only an ID; the command always comes from Windows' uninstall list. Windows components and the Store itself are locked. Leftover folders are offered only when they are named exactly after the app, the app is really gone, and no other installed app has a similar name. They go to the Recycle Bin through the same checks as everything else. An uninstall itself cannot be undone.
+
+## Undo
+
+Each setting change is saved to an undo record before the next one runs. Undo restores the original value and type, or removes a value that did not exist. It refuses records that were edited, and targets ReconSpace does not manage. Windows update cleanup (DISM) and emptying the Recycle Bin cannot be undone.
+
+## Dashboard
+
+The dashboard listens on this PC only, needs a random session token, refuses other host names, and limits changes to the routes listed in `tests/test_safety_v03.py`.
 
 ## Observation can still have side effects
 
@@ -50,7 +64,7 @@ A nominally read-only scanner can still create I/O, hydrate cloud files, lock st
 - allows stateful hashing only through explicit expert opt-in;
 - uses bounded candidate pools and retained top-N tables;
 - checks cancellation during large directory enumeration and duplicate hashing;
-- never self-elevates or changes ACLs to bypass access denial;
+- never changes ACLs to bypass access denial, and asks for administrator rights only when you press the button for it;
 - reports access and collector coverage gaps.
 
 ## Rule-pack boundary
@@ -76,7 +90,7 @@ This prevents an intentional lab, evidence store, backup, or project area from i
 
 ## Windows collector boundary
 
-`windows_collectors.py` (inventory) and `carehost.py` (user-started Smart Care actions) are the only runtime modules allowed to launch subprocesses. Calls use fixed argument arrays and `shell=False`.
+Outside `actions/`, `windows_collectors.py` is the only module that launches other programs. Calls use fixed argument arrays and `shell=False`.
 
 Permitted operations are inventory/query forms such as:
 
@@ -91,6 +105,8 @@ Permitted operations are inventory/query forms such as:
 - Hyper-V/VirtualBox inventory;
 - physical disk/storage reliability queries.
 
+`mft.py` opens a hard disk read-only to read its file table. It needs administrator rights and never writes.
+
 Mutating forms are rejected by regression tests.
 
 ## Dashboard boundary
@@ -101,8 +117,7 @@ Mutating forms are rejected by regression tests.
 - removes the token from the visible URL after initialization;
 - uses no-store, no-referrer, no-sniff, and Content Security Policy headers;
 - validates root/exclusion options;
-- exposes scan/status/report/cancel operations only;
-- has no cleanup/delete/uninstall/prune/remove/execute API.
+- changes the PC only through the routes listed in `tests/test_safety_v03.py`.
 
 Cancellation changes only in-memory scan control state.
 
@@ -118,7 +133,7 @@ Static HTML export:
 
 ## Export and privacy boundary
 
-ReconSpace writes reports only when the user explicitly supplies a destination. It creates no automatic history database, telemetry, scheduled task, service, startup entry, or cloud upload.
+ReconSpace writes reports only when the user explicitly supplies a destination. It keeps undo records and a history of its own changes in `%LOCALAPPDATA%\ReconSpace`, and creates no telemetry, scheduled task, service, startup entry, or cloud upload.
 
 Redaction is best-effort. It does not prove anonymity. Filenames, project names, hashes, free-form evidence, and uncommon secret formats can remain sensitive. Review redacted copies manually.
 
@@ -128,8 +143,8 @@ Plans contain explanation, evidence, risk, estimated impact, and supported manag
 
 ## Elevation
 
-ReconSpace never self-elevates. Manual elevation may improve read coverage, but the application still remains read-only. Compare normal-user and elevated reports rather than treating one as automatically authoritative.
+ReconSpace asks Windows for administrator rights only when you press the button for it. Elevation improves read coverage and unlocks changes that need it. Compare normal-user and elevated reports rather than treating one as automatically authoritative.
 
-## Future execution
+## Adding new actions
 
-Any future cleanup capability should be a separate, independently permissioned component with signed/explicit manifests, exact preconditions, backups/rollback, path identity checks, process checks, and per-action approval. It should not weaken the reconnaissance engine’s no-modification contract.
+A new action belongs in one of the modules above, behind a listed route, with its own confirmation, a fixed list of targets, and an undo or the Recycle Bin. It must not weaken the audit's read-only rule.

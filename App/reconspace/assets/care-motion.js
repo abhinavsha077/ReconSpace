@@ -38,7 +38,7 @@ const CareMotion = (() => {
     const page=document.body.dataset.page;
     const panel=page==='home'?document.querySelector('#careResults:not(.hidden), #scanComposer:not(.hidden)'):document.querySelector('#moduleIntro:not(.hidden)');
     if(!panel)return;
-    const objects=[...panel.querySelectorAll('.result-card,.care-tile,.module-welcome,.smart-copy,.care-visual')].slice(0,8);
+    const objects=[...panel.querySelectorAll('.result-card,.care-tile,.module-welcome,.smart-copy,.care-visual,.landing-art,.landing-copy,.landing-foot')].slice(0,8);
     objects.forEach((element,index)=>animate(element,[{opacity:0,transform:'translateY(12px)'},{opacity:1,transform:'translateY(0)'}],{duration:390,delay:index*45,easing:'cubic-bezier(.22,1,.36,1)'}));
   }
   function phaseArtwork(name){
@@ -84,7 +84,7 @@ const CareMotion = (() => {
 })();
 
 function careArtwork(name,extraClass=''){
-  const art={cleanup:'storage',clean:'storage',storage:'storage',protection:'protection',performance:'performance',applications:'applications',clutter:'clutter',smart:'desktop',home:'desktop'}[name];
+  const art={cleanup:'cleanup',clean:'cleanup',storage:'cleanup',protection:'protection',performance:'performance',applications:'applications',clutter:'clutter',smart:'smart',home:'smart'}[name];
   if(!art)return cmmIcon(name,64);
-  return `<img class="care-art ${extraClass}" src="/assets/care-${art}.png" width="240" height="240" alt="" decoding="async" draggable="false">`;
+  return `<img class="care-art ${extraClass}" src="/assets/care-${art}.webp" width="240" height="240" alt="" decoding="async" draggable="false">`;
 }

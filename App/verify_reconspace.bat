@@ -13,6 +13,7 @@ py -3 -m compileall -q reconspace tests
 if errorlevel 1 goto :failed
 
 echo [2/4] Running safety and correctness tests...
+set "RECONSPACE_HISTORY=%TEMP%\reconspace-test-history.jsonl"
 py -3 -m unittest discover -s tests -v
 if errorlevel 1 goto :failed
 

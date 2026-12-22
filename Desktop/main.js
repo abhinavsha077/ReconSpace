@@ -19,9 +19,10 @@ let engine = null;
 let engineOrigin = '';
 let quitting = false;
 
-if (!app.requestSingleInstanceLock()) {
-  app.quit();
-}
+// An administrator window runs beside the normal one, so it needs its own profile and lock.
+if (process.argv.includes('--elevated')) app.setPath('userData', `${app.getPath('userData')}-admin`);
+const firstInstance = app.requestSingleInstanceLock();
+if (!firstInstance) app.quit();
 app.setAppUserModelId('com.reconspace.desktop');
 nativeTheme.themeSource = 'dark';
 
@@ -41,7 +42,8 @@ function material() {
 function engineCommand() {
   if (app.isPackaged) {
     const base = path.join(process.resourcesPath, 'engine');
-    return { cmd: path.join(base, 'python', 'python.exe'), args: [], cwd: base, env: {} };
+    // The engine starts this program again when the user asks for administrator rights.
+    return { cmd: path.join(base, 'python', 'python.exe'), args: [], cwd: base, env: { RECONSPACE_DESKTOP_EXE: process.execPath } };
   }
   // Development: use the Source tree and a local Python 3.11+.
   const source = path.resolve(__dirname, '..', 'Source');
@@ -88,14 +90,8 @@ function startEngine() {
 
 function stopEngine() {
   if (!engine) return;
-  try {
-    if (process.platform === 'win32') {
-      // Ends the engine and any inventory command it started.
-      spawn('taskkill', ['/pid', String(engine.pid), '/T', '/F'], { windowsHide: true });
-    } else {
-      engine.kill();
-    }
-  } catch { /* already gone */ }
+  // Only the engine. Uninstallers and updates it opened belong to the user and keep running.
+  engine.kill();
   engine = null;
 }
 
@@ -186,6 +182,6 @@ app.on('second-instance', () => {
     mainWindow.focus();
   }
 });
-app.whenReady().then(boot);
+if (firstInstance) app.whenReady().then(boot);
 app.on('before-quit', () => { quitting = true; stopEngine(); });
 app.on('window-all-closed', () => { quitting = true; stopEngine(); app.quit(); });

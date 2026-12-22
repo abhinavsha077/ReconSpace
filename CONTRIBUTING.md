@@ -9,7 +9,7 @@ When contributing code, you must respect the following core invariants:
 2. **Read-Only Engine**: The core discovery engine and collectors must remain strictly read-only.
 3. **No External Network Dependencies**: Do not introduce outbound HTTP calls, telemetry, or remote analytics.
 4. **Subprocess Hygiene**: Any subprocess invocation in collectors must use explicit argument lists with `shell=False`.
-5. **No Regressions**: All 140 automated tests must pass before opening a pull request.
+5. **No Regressions**: All automated tests must pass before opening a pull request.
 
 ## Development Setup
 

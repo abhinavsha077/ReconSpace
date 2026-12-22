@@ -5,7 +5,6 @@ import os
 import re
 import time
 from collections import defaultdict
-from pathlib import Path
 
 from .models import ApplicationRecord, DuplicateGroup, Finding, ProjectArtifactRecord, ScheduledTaskRecord, ServiceRecord, StartupRecord
 from .scanner import ScanInventory
@@ -111,13 +110,13 @@ def resolve_category_group(category: str) -> str:
         return "privacy_permissions"
     if any(k in cat for k in ("maintenance", "dns", "flush", "sfc", "ram", "memory pressure")):
         return "system_maintenance"
-    if any(k in cat for k in ("ai", "ml", "model", "huggingface", "torch", "ollama", "comfyui")):
+    if any(k in cat for k in ("ai", "ml", "model", "huggingface", "torch", "ollama", "comfyui", "claude")):
         return "ai_ml"
     if any(k in cat for k in ("virtual", "vm", "emulator", "container", "wsl", "docker", "hyper-v")):
         return "virtualization"
     if any(k in cat for k in ("pip", "npm", "yarn", "pnpm", "cargo", "gradle", "nuget", "maven", "node_modules", "rust_target", "python_venv", "developer", "build", "ide", "package manager")):
         return "dev_build"
-    if any(k in cat for k in ("browser", "electron", "spotify", "discord", "slack", "teams", "shader", "d3d", "glcache", "dxcache")):
+    if any(k in cat for k in ("application cache", "app cache", "browser", "electron", "spotify", "discord", "slack", "teams", "shader", "d3d", "glcache", "dxcache", "directx", "nv_cache", "vkcache")):
         return "browser_app"
     if any(k in cat for k in ("installer", "application", "store", "msix", "appx", "runtime", "download", "steam", "epic")):
         return "apps_installers"
@@ -421,7 +420,6 @@ def build_findings(
     findings: list[Finding] = []
     lookup = _folder_lookup(inventory)
 
-    user = os.environ.get("USERPROFILE", "")
     local = os.environ.get("LOCALAPPDATA", "")
     roaming = os.environ.get("APPDATA", "")
     scan_root = inventory.stats.root
@@ -466,6 +464,18 @@ def build_findings(
              "The NVIDIA driver caches OpenGL shader data.", "Regenerable; close GPU-heavy apps before any later cleanup.", "Applications may rebuild cache data on next launch.", ["gaming", "GPU"]),
             (r"AMD\DxCache", "AMD DirectX shader cache", "GPU shader cache", "probably_safe_cleanup", "low", 1.0,
              "AMD graphics software caches compiled shader data.", "Regenerable; use driver/Windows-supported cache cleanup where available.", "Applications may rebuild cache data and temporarily stutter.", ["gaming", "GPU"]),
+            (r"NVIDIA Corporation\NV_Cache", "NVIDIA legacy shader cache", "GPU shader cache", "probably_safe_cleanup", "low", 1.0,
+             "The NVIDIA driver stores legacy compiled shader binaries here.", "Regenerable; safe to remove.", "Applications may recompile shaders on launch.", ["gaming", "GPU"]),
+            (r"AMD\DxcCache", "AMD DXC shader cache", "GPU shader cache", "probably_safe_cleanup", "low", 1.0,
+             "AMD DirectX compiler shader cache.", "Regenerable; safe to remove.", "Applications may recompile shaders on launch.", ["gaming", "GPU"]),
+            (r"AMD\GLCache", "AMD OpenGL shader cache", "GPU shader cache", "probably_safe_cleanup", "low", 1.0,
+             "AMD OpenGL shader cache.", "Regenerable; safe to remove.", "Applications may recompile shaders on launch.", ["gaming", "GPU"]),
+            (r"AMD\VkCache", "AMD Vulkan shader cache", "GPU shader cache", "probably_safe_cleanup", "low", 1.0,
+             "AMD Vulkan API pipeline shader cache.", "Regenerable; safe to remove.", "Applications may recompile shaders on launch.", ["gaming", "GPU"]),
+            (r"Intel\ShaderCache", "Intel GPU shader cache", "GPU shader cache", "probably_safe_cleanup", "low", 1.0,
+             "Intel integrated and Arc GPU shader cache.", "Regenerable; safe to remove.", "Applications may recompile shaders on launch.", ["gaming", "GPU"]),
+            (r"Intel\D3DSCache", "Intel Direct3D shader cache", "GPU shader cache", "probably_safe_cleanup", "low", 1.0,
+             "Intel Direct3D shader cache.", "Regenerable; safe to remove.", "Applications may recompile shaders on launch.", ["gaming", "GPU"]),
         ]
         for rel, title, cat, disp, risk, fraction, why, rec, removal_risk, related in local_rules:
             _add_folder_finding(
@@ -959,6 +969,26 @@ def normalize_findings(findings: list[Finding]) -> list[Finding]:
         old = unique.get(key)
         if old is None or f.size_bytes > old.size_bytes:
             unique[key] = f
+
+    # Several detectors can recognise the same folder. Show it once, with the most specific
+    # name and the most cautious advice any of them gave.
+    actionable: dict[str, Finding] = {}
+    for key, f in list(unique.items()):
+        scope = str((f.evidence or {}).get("scope_type") or "")
+        if f.disposition not in {"probably_safe_cleanup", "manual_review"} or scope == "platform" or not re.match(r"^(?:[a-zA-Z]:[\\/]|/)", f.path or ""):
+            continue
+        other = actionable.get(key[1])
+        if other is None:
+            actionable[key[1]] = f
+            continue
+        specific = {"Application caches": 2, "Application/browser cache": 0, "Development/application cache": 1}
+        keep, drop = sorted((f, other), key=lambda x: (specific.get(x.category, 1), x.priority_score), reverse=True)
+        if "manual_review" in (keep.disposition, drop.disposition) and keep.disposition != "manual_review":
+            keep.disposition = "manual_review"
+            keep.priority_score = _priority(keep)
+        keep.estimated_reclaimable_bytes = min(keep.estimated_reclaimable_bytes, drop.estimated_reclaimable_bytes) if drop.evidence.get("protected_by_keep_path") else keep.estimated_reclaimable_bytes
+        actionable[key[1]] = keep
+        unique = {k: v for k, v in unique.items() if v is not drop}
 
     ranked = list(unique.values())
     disposition_rank = {

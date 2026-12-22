@@ -4,10 +4,12 @@ import json
 import locale
 import os
 import platform
+import queue
 import re
 import subprocess
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from typing import Any, Callable
 
 from .models import (
@@ -22,9 +24,19 @@ from .models import (
 )
 from .sizeutil import allocated_size
 from .ntfs import collect_ntfs_mft_status
+from .runner import measure_path
+from .storage_correlations import (
+    StorageIndex,
+    collect_app_installer_correlations,
+    collect_archive_directory_correlations,
+    collect_cloud_sync_residue,
+    collect_ephemeral_dev_builds,
+    collect_legacy_package_stores,
+    collect_wsl_docker_vhdx,
+)
+from .storage_media import is_mechanical
 
 IS_WINDOWS = os.name == "nt"
-_COLLECTOR_WORKERS = 8
 
 
 def _decode_console_bytes(value: bytes | None) -> str:
@@ -67,7 +79,7 @@ def _run_read_only(command: list[str], timeout: int = 45) -> CollectorResult:
             name=" ".join(command[:2]),
             ok=proc.returncode == 0,
             data=stdout,
-            error=stderr if proc.returncode else "",
+            error=(stderr or " ".join(stdout.split())[-300:] or f"exit code {proc.returncode}") if proc.returncode else "",
         )
     except FileNotFoundError as exc:
         return CollectorResult(
@@ -102,62 +114,47 @@ def _powershell_json(script: str, name: str, timeout: int = 45) -> CollectorResu
     return result
 
 
-# CIM/cmdlet queries that are cheap individually but each paid a full
-# powershell.exe cold start (often 1-3 s) when run one process per query.
-# They are now executed together in one process with per-query isolation.
-_PS_BATCH_TEMPLATE = (
-    "$OutputEncoding=[Console]::OutputEncoding=[System.Text.UTF8Encoding]::new($false);"
-    "$__r=[ordered]@{{}};{items}$__r | ConvertTo-Json -Depth 3 -Compress"
-)
-_PS_BATCH_ITEM = (
-    "try{{$ErrorActionPreference='Stop';$__o=& {{ {script} }};"
-    "$__r['{name}']=@{{ok=$true;json=(@($__o) -join '')}}}}"
-    "catch{{$__r['{name}']=@{{ok=$false;err=($_.Exception.GetType().Name+': '+$_.Exception.Message)}}}};"
-)
+def run_ai_cli_command(
+    command: list[str],
+    input_text: str | None = None,
+    timeout: float = 60.0,
+) -> tuple[int, str, str]:
+    """Execute a local AI CLI command (e.g. codex, antigravity, gemini) in a read-only manner.
 
-
-def _powershell_json_batch(scripts: dict[str, str], name: str = "powershell_batch", timeout: int = 120) -> list[CollectorResult]:
-    """Run several read-only JSON-emitting PowerShell scripts in one process.
-
-    Each entry is isolated by try/catch so one missing cmdlet does not fail the
-    rest. The returned CollectorResults use the same names, data shapes and
-    error texts as individual ``_powershell_json`` calls.
+    Subprocess execution is strictly centralized here per architectural safety requirements.
+    shell=False is strictly enforced.
     """
-    if not scripts:
-        return []
-    if not IS_WINDOWS:
-        return [CollectorResult(name=key, ok=False, error="Windows-only collector", applicable=False) for key in scripts]
-    for key in scripts:
-        if not re.fullmatch(r"[A-Za-z0-9_]+", key):
-            raise ValueError(f"invalid batch collector name: {key!r}")
-    body = "".join(_PS_BATCH_ITEM.format(name=key, script=script) for key, script in scripts.items())
-    command = _PS_BATCH_TEMPLATE.format(items=body)
-    raw = _run_read_only(["powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", command], timeout=timeout)
-    if not raw.ok or not raw.data:
-        error = raw.error or "PowerShell batch returned no output"
-        return [CollectorResult(name=key, ok=False, error=f"{name}: {error}", applicable=raw.applicable) for key in scripts]
     try:
-        envelope = json.loads(raw.data)
-    except json.JSONDecodeError as exc:
-        return [CollectorResult(name=key, ok=False, error=f"{name}: JSONDecodeError: {exc}") for key in scripts]
-    results: list[CollectorResult] = []
-    for key in scripts:
-        row = envelope.get(key) if isinstance(envelope, dict) else None
-        if not isinstance(row, dict):
-            results.append(CollectorResult(name=key, ok=False, error=f"{name}: no result returned"))
-            continue
-        if not row.get("ok"):
-            results.append(CollectorResult(name=key, ok=False, error=str(row.get("err") or "PowerShell error")))
-            continue
-        text = str(row.get("json") or "").strip()
-        if not text:
-            results.append(CollectorResult(name=key, ok=True, data=""))
-            continue
-        try:
-            results.append(CollectorResult(name=key, ok=True, data=json.loads(text)))
-        except json.JSONDecodeError as exc:
-            results.append(CollectorResult(name=key, ok=False, error=f"JSONDecodeError: {exc}"))
-    return results
+        proc = subprocess.run(
+            command,
+            input=input_text,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+            shell=False,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        return proc.returncode, proc.stdout, proc.stderr
+    except FileNotFoundError as exc:
+        return 127, "", f"Executable not found: {exc}"
+    except subprocess.TimeoutExpired as exc:
+        stdout = exc.stdout or ""
+        stderr = exc.stderr or ""
+        if isinstance(stdout, bytes):
+            stdout = stdout.decode("utf-8", errors="replace")
+        if isinstance(stderr, bytes):
+            stderr = stderr.decode("utf-8", errors="replace")
+        return -1, stdout, f"CLI command timed out after {timeout} seconds: {stderr}"
+    except (OSError, subprocess.SubprocessError) as exc:
+        return 1, "", f"CLI execution error: {type(exc).__name__}: {exc}"
+
+
+def start_detached(command: list[str], console: str = "") -> None:
+    """Open a Windows program and do not wait for it. ``console``: "new" window, "hidden", or inherited."""
+    flags = {"new": getattr(subprocess, "CREATE_NEW_CONSOLE", 0), "hidden": getattr(subprocess, "CREATE_NO_WINDOW", 0)}.get(console, 0)
+    subprocess.Popen(command, shell=False, close_fds=True, creationflags=flags)
 
 
 def _as_list(value: Any) -> list[Any]:
@@ -283,30 +280,6 @@ def collect_installed_applications(directory_sizes: dict[str, int] | None = None
 
     apps.sort(key=lambda a: a.estimated_size_bytes or -1, reverse=True)
     return apps, results
-
-
-def fill_application_sizes(apps: list[ApplicationRecord], directory_sizes: dict[str, int] | None) -> None:
-    """Fill missing application sizes from scanned install directories.
-
-    Applications are inventoried while the filesystem walk is still running,
-    so the scanned-directory fallback is applied afterwards.
-    """
-    if not apps or not directory_sizes:
-        return
-    wanted = {_norm(app.install_location) for app in apps if app.estimated_size_bytes is None and app.install_location}
-    if not wanted:
-        return
-    lookup: dict[str, int] = {}
-    for path, size in directory_sizes.items():
-        key = os.path.normcase(os.path.normpath(path))
-        if key in wanted:
-            lookup[key] = size
-    for app in apps:
-        if app.estimated_size_bytes is None and app.install_location:
-            size = lookup.get(_norm(app.install_location))
-            if size is not None:
-                app.estimated_size_bytes = size
-    apps.sort(key=lambda a: a.estimated_size_bytes or -1, reverse=True)
 
 
 def collect_startup_items() -> tuple[list[StartupRecord], list[CollectorResult]]:
@@ -473,6 +446,31 @@ def _is_user_writable_location(path: str) -> bool:
     return any(token in text for token in ("\\users\\public\\", "\\downloads\\", "\\temp\\"))
 
 
+def _run_batches(
+    phase: str, label: str, paths: list[str], batch_size: int, run: Callable[[int, list[str]], CollectorResult],
+    cancel: Callable[[], bool] | None, progress: Callable[[dict[str, Any]], None] | None,
+) -> list[CollectorResult]:
+    """Run path batches on a few threads and return their results in order."""
+    size = max(1, batch_size)
+    batches = [paths[start:start + size] for start in range(0, len(paths), size)]
+    results: list[CollectorResult] = []
+    pool = ThreadPoolExecutor(4)
+    try:
+        waiting = [pool.submit(run, number, batch) for number, batch in enumerate(batches, 1)]
+        for number, task in enumerate(waiting, 1):
+            if cancel and cancel():
+                break
+            if progress:
+                progress({
+                    "phase": phase, "batch": number, "total_batches": len(batches), "count": len(paths),
+                    "detail": f"{label} (batch {number} of {len(batches)})...",
+                })
+            results.append(task.result())
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
+    return results
+
+
 def collect_binary_trust(
     paths: list[str],
     batch_size: int = 40,
@@ -512,20 +510,7 @@ def collect_binary_trust(
     if not IS_WINDOWS:
         return records, [CollectorResult(name="binary_trust", ok=False, error="Windows-only collector", applicable=False)]
 
-    total_batches = (len(unique) + max(1, batch_size) - 1) // max(1, batch_size)
-    for batch_index in range(0, len(unique), max(1, batch_size)):
-        if cancel and cancel():
-            break
-        batch_num = batch_index // max(1, batch_size) + 1
-        if progress:
-            progress({
-                "phase": "binary_trust",
-                "batch": batch_num,
-                "total_batches": total_batches,
-                "count": len(unique),
-                "detail": f"Verifying code signatures (batch {batch_num} of {total_batches})...",
-            })
-        batch = unique[batch_index:batch_index + max(1, batch_size)]
+    def verify(batch_num: int, batch: list[str]) -> CollectorResult:
         literal = ",".join("'" + _ps_single_quote(path) + "'" for path in batch)
         hash_expression = (
             "$hash='';try{$hash=(Get-FileHash -LiteralPath $p -Algorithm SHA256 -ErrorAction Stop).Hash}catch{};"
@@ -542,7 +527,9 @@ def collect_binary_trust(
             "[PSCustomObject]@{Path=$p;Exists=[bool]$exists;SignatureStatus=$status;SignerSubject=$subject;SignerIssuer=$issuer;CertificateThumbprint=$thumb;Sha256=$hash;SizeBytes=$size;ModifiedTime=$mtime}};"
             "$rows|ConvertTo-Json -Depth 4 -Compress"
         )
-        result = _powershell_json(script, f"binary_trust_batch_{batch_num}", timeout=180 if include_hashes else 90)
+        return _powershell_json(script, f"binary_trust_batch_{batch_num}", timeout=180 if include_hashes else 90)
+
+    for result in _run_batches("binary_trust", "Verifying code signatures", unique, batch_size, verify, cancel, progress):
         results.append(result)
         if not result.ok:
             continue
@@ -584,9 +571,9 @@ def collect_path_security(
         if not expanded:
             continue
         key = _norm(expanded)
-        if key not in seen:
-            seen.add(key)
-            unique.append(expanded)
+        if key in seen:
+            continue
+        seen.add(key)
         drive = os.path.splitdrive(expanded)[0]
         if drive and drive.endswith(":") and len(drive) == 2 and not os.path.exists(drive + "\\"):
             records.append(PathSecurityRecord(
@@ -600,20 +587,7 @@ def collect_path_security(
     if not IS_WINDOWS:
         return records, [CollectorResult(name="path_security", ok=False, error="Windows-only collector", applicable=False)]
 
-    total_batches = (len(unique) + max(1, batch_size) - 1) // max(1, batch_size)
-    for batch_index in range(0, len(unique), max(1, batch_size)):
-        if cancel and cancel():
-            break
-        batch_num = batch_index // max(1, batch_size) + 1
-        if progress:
-            progress({
-                "phase": "ownership_permissions",
-                "batch": batch_num,
-                "total_batches": total_batches,
-                "count": len(unique),
-                "detail": f"Checking path access controls (batch {batch_num} of {total_batches})...",
-            })
-        batch = unique[batch_index:batch_index + max(1, batch_size)]
+    def inspect(batch_num: int, batch: list[str]) -> CollectorResult:
         literal = ",".join("'" + _ps_single_quote(path) + "'" for path in batch)
         script = (
             f"$paths=@({literal});$rows=foreach($p in $paths){{"
@@ -621,12 +595,14 @@ def collect_path_security(
             "try{$acl=Get-Acl -LiteralPath $p -ErrorAction Stop;$owner=[string]$acl.Owner;$protected=[bool]$acl.AreAccessRulesProtected;"
             "$rules=@($acl.Access);$count=$rules.Count;foreach($r in $rules){if(-not $r.IsInherited){$explicit++};if([string]$r.AccessControlType -eq 'Deny'){$deny++};"
             "$id=[string]$r.IdentityReference;$rights=[string]$r.FileSystemRights;"
-            "if($id -match '(Everyone|Authenticated Users|BUILTIN\\\\Users)$' -and $rights -match '(Write|Modify|FullControl|CreateFiles|AppendData)'){$broad+=($id+': '+$rights)}}}"
+            "if($id -match '(Everyone|Authenticated Users|BUILTIN\\\\Users)$' -and $rights -match '(Write|Modify|FullControl|CreateFiles|AppendData)'){$broad+=($id+': '+$rights)}}"
             "}catch{$err=$_.Exception.Message};"
             "[PSCustomObject]@{Path=$p;Owner=$owner;AccessRuleCount=$count;ExplicitRuleCount=$explicit;DenyRuleCount=$deny;BroadWrite=@($broad);ProtectedAcl=$protected;Error=$err}};"
             "$rows|ConvertTo-Json -Depth 5 -Compress"
         )
-        result = _powershell_json(script, f"path_security_batch_{batch_num}", timeout=120)
+        return _powershell_json(script, f"path_security_batch_{batch_num}", timeout=120)
+
+    for result in _run_batches("ownership_permissions", "Checking path access controls", unique, batch_size, inspect, cancel, progress):
         results.append(result)
         if not result.ok:
             continue
@@ -872,6 +848,93 @@ def collect_browser_privacy_footprints() -> CollectorResult:
         return CollectorResult(name="browser_privacy_footprints", ok=False, error=str(exc))
 
 
+def _chromium_profiles(user_data: str) -> list[str]:
+    """Default, Profile 1, Profile 2, ... inside a Chromium browser's data folder."""
+    try:
+        with os.scandir(user_data) as entries:
+            return sorted(e.path for e in entries if e.is_dir() and re.fullmatch(r"Default|Profile \d+|Guest Profile", e.name))
+    except OSError:
+        return []
+
+
+def application_cache_targets() -> list[dict[str, str]]:
+    """Where disposable application caches live on this PC, whether or not they exist."""
+    local_app_data = os.environ.get("LOCALAPPDATA", "")
+    app_data = os.environ.get("APPDATA", "")
+    user_prof = os.environ.get("USERPROFILE", "")
+
+    targets = [
+        # Social & Media Electron Apps
+        {"app": "Discord", "category": "electron", "path": os.path.join(app_data, "discord", "Cache"), "name": "Discord Cache"},
+        {"app": "Discord", "category": "electron", "path": os.path.join(app_data, "discord", "Code Cache"), "name": "Discord Code Cache"},
+        {"app": "Discord", "category": "electron", "path": os.path.join(app_data, "discord", "GPUCache"), "name": "Discord GPU Cache"},
+        {"app": "Spotify", "category": "media", "path": os.path.join(local_app_data, "Spotify", "Data"), "name": "Spotify Media Stream Cache"},
+        # Spotify\\Storage is left out on purpose: it also holds songs downloaded for offline use.
+        {"app": "Slack", "category": "electron", "path": os.path.join(app_data, "Slack", "Cache"), "name": "Slack HTTP Cache"},
+        {"app": "Slack", "category": "electron", "path": os.path.join(app_data, "Slack", "Service Worker", "CacheStorage"), "name": "Slack Service Worker Cache"},
+
+        # Developer Tooling Caches
+        {"app": "npm", "category": "developer", "path": os.path.join(app_data, "npm-cache"), "name": "npm Global Package Cache"},
+        {"app": "npm", "category": "developer", "path": os.path.join(local_app_data, "npm-cache"), "name": "npm Local Cache"},
+        {"app": "pip", "category": "developer", "path": os.environ.get("PIP_CACHE_DIR") or os.path.join(local_app_data, "pip", "cache"), "name": "Python pip Cache"},
+        {"app": "Visual Studio Code", "category": "developer", "path": os.path.join(app_data, "Code", "Cache"), "name": "VS Code HTTP Cache"},
+        {"app": "Visual Studio Code", "category": "developer", "path": os.path.join(app_data, "Code", "CachedData"), "name": "VS Code Cached V8 Data"},
+        {"app": "Visual Studio Code", "category": "developer", "path": os.path.join(app_data, "Code", "CachedExtensionVSIXs"), "name": "VS Code Extension VSIX Cache"},
+        {"app": "Gradle", "category": "developer", "path": os.path.join(os.environ.get("GRADLE_USER_HOME") or os.path.join(user_prof, ".gradle"), "caches"), "name": "Gradle Artifact & Build Cache"},
+        {"app": "Rust Cargo", "category": "developer", "path": os.path.join(os.environ.get("CARGO_HOME") or os.path.join(user_prof, ".cargo"), "registry", "cache"), "name": "Cargo Crates Cache"},
+
+        # Graphics & Game Shader Caches
+        {"app": "DirectX", "category": "shader", "path": os.path.join(local_app_data, "D3DSCache"), "name": "DirectX Compiled Shader Cache"},
+        {"app": "NVIDIA", "category": "shader", "path": os.path.join(local_app_data, "NVIDIA", "DXCache"), "name": "NVIDIA DirectX Shader Cache"},
+        {"app": "NVIDIA", "category": "shader", "path": os.path.join(local_app_data, "NVIDIA", "GLCache"), "name": "NVIDIA OpenGL Shader Cache"},
+        {"app": "AMD", "category": "shader", "path": os.path.join(local_app_data, "AMD", "DxCache"), "name": "AMD DirectX Shader Cache"},
+    ]
+
+    for app, parts in (
+        ("Google Chrome", ("Google", "Chrome")),
+        ("Microsoft Edge", ("Microsoft", "Edge")),
+        ("Brave Browser", ("BraveSoftware", "Brave-Browser")),
+    ):
+        for profile in _chromium_profiles(os.path.join(local_app_data, *parts, "User Data")):
+            label = "" if os.path.basename(profile) == "Default" else f" ({os.path.basename(profile)})"
+            for folder, title in (("Cache", "HTTP Cache"), ("Code Cache", "Code Cache"), ("GPUCache", "GPU Cache")):
+                targets.append({"app": app, "category": "browser", "path": os.path.join(profile, folder), "name": f"{app} {title}{label}"})
+
+    # Check Firefox profile caches
+    ff_profiles = os.path.join(local_app_data, "Mozilla", "Firefox", "Profiles")
+    if os.path.isdir(ff_profiles):
+        for entry in os.scandir(ff_profiles):
+            if entry.is_dir():
+                c2 = os.path.join(entry.path, "cache2")
+                if os.path.isdir(c2):
+                    targets.append({
+                        "app": "Mozilla Firefox",
+                        "category": "browser",
+                        "path": c2,
+                        "name": f"Firefox HTTP Cache ({entry.name})",
+                    })
+    return targets
+
+
+def collect_application_caches(index: StorageIndex | None = None) -> CollectorResult:
+    """Detect and measure disposable application caches (browsers, dev tools, electron apps, shader caches)."""
+    if not IS_WINDOWS:
+        return CollectorResult(name="application_caches", ok=False, error="Windows-only collector", applicable=False)
+
+    def measure(target: dict[str, str]) -> dict[str, Any] | None:
+        path = target["path"]
+        if not os.path.isdir(path):
+            return None
+        size, files = index.measure(path) if index else measure_path(path)[:2]
+        return {**target, "size_bytes": size, "file_count": files} if files else None
+
+    try:
+        with ThreadPoolExecutor(4) as pool:
+            return CollectorResult(name="application_caches", ok=True, data=[row for row in pool.map(measure, application_cache_targets()) if row])
+    except OSError as exc:
+        return CollectorResult(name="application_caches", ok=False, error=str(exc))
+
+
 def collect_orphaned_app_data(installed_apps: list[ApplicationRecord] | None = None, directory_sizes: dict[str, int] | None = None) -> CollectorResult:
     """Detect leftover application data in AppData/ProgramData for uninstalled software (inspired by BCUninstaller heuristics)."""
     if not IS_WINDOWS:
@@ -1080,6 +1143,8 @@ def collect_winget_catalog_correlation(installed_apps: list[ApplicationRecord] |
             ["winget.exe", "list", "--accept-source-agreements"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=40,
             shell=False,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
@@ -1948,19 +2013,189 @@ def collect_recycle_bin_metrics(root: str = "C:\\") -> CollectorResult:
     return CollectorResult(name="recycle_bin_metrics", ok=False, error="Failed to query Recycle Bin metrics")
 
 
-def collect_optional_system_inventory(
-    root: str = "C:\\",
-    profile: str = "deep",
-    cancel: Callable[[], bool] | None = None,
-    progress: Callable[[dict[str, Any]], None] | None = None,
-    installed_apps: list[ApplicationRecord] | None = None,
-    directory_sizes: dict[str, int] | None = None,
-    skip: tuple[str, ...] = (),
-) -> list[CollectorResult]:
+def collect_drive_media_types(root: str = "C:\\") -> CollectorResult:
+    """Inspect physical disk media types (SSD vs 5400 RPM HDD) and compute I/O seek penalty factors."""
     if not IS_WINDOWS:
-        return [CollectorResult(name="system_inventory", ok=False, error="Windows-only collector", applicable=False)]
+        return CollectorResult(name="drive_media_types", ok=False, error="Windows-only collector", applicable=False)
 
-    collectors: list[CollectorResult] = []
+    script = (
+        "$disks = @(Get-PhysicalDisk -ErrorAction SilentlyContinue | Select-Object DeviceId,FriendlyName,MediaType,BusType,SpindleSpeed,Size);"
+        "$parts = @(Get-Partition -ErrorAction SilentlyContinue | Where-Object {$_.DriveLetter} | Select-Object DiskNumber,DriveLetter,Size);"
+        "[PSCustomObject]@{Disks=$disks;Partitions=$parts} | ConvertTo-Json -Depth 4 -Compress"
+    )
+    res = _powershell_json(script, "drive_media_types", timeout=45)
+    if not res.ok or not isinstance(res.data, dict):
+        return CollectorResult(name="drive_media_types", ok=False, error=str(res.error or "Failed to query physical disks"))
+
+    disks_raw = res.data.get("Disks") or []
+    if isinstance(disks_raw, dict):
+        disks_raw = [disks_raw]
+    parts_raw = res.data.get("Partitions") or []
+    if isinstance(parts_raw, dict):
+        parts_raw = [parts_raw]
+
+    disk_by_num: dict[int, dict[str, Any]] = {}
+    for d in disks_raw:
+        if isinstance(d, dict):
+            try:
+                dnum = int(d.get("DeviceId") or 0)
+                disk_by_num[dnum] = d
+            except (ValueError, TypeError):
+                pass
+
+    root_drive = (_drive_for_root(root) or "C:").upper().rstrip(":\\")
+    volume_media: dict[str, Any] = {}
+    root_is_mechanical = False
+    root_seek_penalty = 1.0
+    root_spindle_speed = 0
+    root_media_type = "Unknown"
+
+    for p in parts_raw:
+        if not isinstance(p, dict):
+            continue
+        dl = str(p.get("DriveLetter") or "").upper()
+        if not dl:
+            continue
+        dnum = p.get("DiskNumber")
+        dinfo = disk_by_num.get(int(dnum)) if isinstance(dnum, (int, str)) and str(dnum).isdigit() else None
+        mtype = str(dinfo.get("MediaType") or "Unspecified") if dinfo else "Unspecified"
+        btype = str(dinfo.get("BusType") or "Unknown") if dinfo else "Unknown"
+        speed = int(dinfo.get("SpindleSpeed") or 0) if dinfo else 0
+
+        is_mech = mtype.upper() == "HDD" or (speed > 0) or (mtype.upper() not in {"SSD", "SCM"} and btype.upper() == "SATA")
+        penalty = 5.0 if speed in {5400, 5900} else (3.5 if speed >= 7200 else (4.0 if is_mech else 1.0))
+
+        info = {
+            "drive": f"{dl}:",
+            "media_type": mtype,
+            "bus_type": btype,
+            "spindle_speed": speed,
+            "is_mechanical": is_mech,
+            "seek_penalty_factor": penalty,
+            "friendly_name": str(dinfo.get("FriendlyName") or "") if dinfo else "",
+        }
+        volume_media[f"{dl}:"] = info
+        if dl == root_drive:
+            root_is_mechanical = is_mech
+            root_seek_penalty = penalty
+            root_spindle_speed = speed
+            root_media_type = mtype
+
+    if f"{root_drive}:" not in volume_media:
+        # Get-Partition omits dynamic-disk volumes; the storage driver still knows the media.
+        mechanical = is_mechanical(f"{root_drive}:\\")
+        if mechanical is not None:
+            root_is_mechanical = mechanical
+            root_media_type = "HDD" if mechanical else "SSD"
+            root_seek_penalty = 4.0 if mechanical else 1.0
+            volume_media[f"{root_drive}:"] = {
+                "drive": f"{root_drive}:", "media_type": root_media_type, "bus_type": "Unknown", "spindle_speed": 0,
+                "is_mechanical": mechanical, "seek_penalty_factor": root_seek_penalty, "friendly_name": "",
+            }
+
+    return CollectorResult(
+        name="drive_media_types",
+        ok=True,
+        data={
+            "root_drive": f"{root_drive}:",
+            "root_media_type": root_media_type,
+            "root_is_mechanical": root_is_mechanical,
+            "root_seek_penalty_factor": root_seek_penalty,
+            "root_spindle_speed": root_spindle_speed,
+            "volumes": volume_media,
+        },
+    )
+
+
+class HostInventory:
+    """Runs independent collectors on a few threads and returns results in a fixed order.
+
+    Nearly all of their time is spent waiting on separate Windows tools, so the audit starts
+    them before the filesystem scan and only waits for whatever is left afterwards.
+    """
+
+    def __init__(self, workers: int = 6) -> None:
+        self._queue: queue.SimpleQueue[tuple[int, Callable[[], CollectorResult]] | None] = queue.SimpleQueue()
+        self._names: list[str] = []
+        self._results: dict[int, CollectorResult] = {}
+        self._changed = threading.Condition()
+        self._stopped = False
+        self.services: Any = None
+        self.tasks: Any = None
+        # Daemon threads: a cancelled audit must not keep the app open waiting on a tool.
+        for number in range(workers):
+            threading.Thread(target=self._work, name=f"reconspace-inventory-{number}", daemon=True).start()
+
+    def add(self, name: str, collect: Callable[[], CollectorResult]) -> None:
+        self._queue.put((len(self._names), collect))
+        self._names.append(name)
+
+    def stop(self) -> None:
+        self._stopped = True
+        for _ in range(16):
+            self._queue.put(None)
+
+    def _work(self) -> None:
+        while (task := self._queue.get()) is not None and not self._stopped:
+            position, collect = task
+            try:
+                result = collect()
+            except Exception as exc:  # one broken collector must not lose the others
+                result = CollectorResult(name=self._names[position], ok=False, error=f"{type(exc).__name__}: {exc}")
+            with self._changed:
+                self._results[position] = result
+                self._changed.notify_all()
+
+    def wait(
+        self, cancel: Callable[[], bool] | None = None, progress: Callable[[dict[str, Any]], None] | None = None,
+    ) -> list[CollectorResult]:
+        """Return all results, or those finished so far if the audit is cancelled."""
+        total, reported = len(self._names), 0
+        try:
+            while True:
+                with self._changed:
+                    if len(self._results) == reported and reported < total:
+                        self._changed.wait(0.2)
+                    finished = sorted(self._results)
+                if cancel and cancel():
+                    break
+                if len(finished) > reported:
+                    reported = len(finished)
+                    waiting = next((n for i, n in enumerate(self._names) if i not in self._results), self._names[-1])
+                    if progress:
+                        progress({
+                            "phase": "windows_deep_inventory", "item": waiting, "done": reported, "total": total,
+                            "detail": f"Checking {waiting.replace('_', ' ')}..." if reported < total else "Windows checks finished.",
+                        })
+                if reported >= total:
+                    break
+        finally:
+            self.stop()
+        with self._changed:
+            return [self._results[i] for i in sorted(self._results)]
+
+
+_PS_OPTIONAL_FEATURES = {
+    "restore_points", "hyperv_vms", "hyperv_disks", "dedup_status",
+    "bitlocker_status", "storage_pools", "physical_disk_reliability",
+    "defender_status",
+}
+_PS_SLOW = {"third_party_drivers", "hyperv_vms", "hyperv_disks", "physical_disk_reliability"}
+
+
+def _powershell_collector(name: str, script: str) -> CollectorResult:
+    result = _powershell_json(script, name, timeout=150 if name in _PS_SLOW else 75)
+    error_text = str(result.error or "").casefold()
+    if name in _PS_OPTIONAL_FEATURES and not result.ok and any(token in error_text for token in (
+        "commandnotfoundexception", "is not recognized", "not recognized as the name", "no msft_", "not supported",
+    )):
+        result.applicable = False
+        result.error = "Optional Windows feature/cmdlet is unavailable: " + str(result.error or "")
+    return result
+
+
+def start_host_inventory(root: str = "C:\\", profile: str = "deep") -> HostInventory:
+    """Start every collector that does not need the filesystem scan's results."""
     drive = _drive_for_root(root)
 
     ps = {
@@ -2037,17 +2272,10 @@ def collect_optional_system_inventory(
                 "$rows|ConvertTo-Json -Depth 5 -Compress"
             ),
         })
-    optional_feature_collectors = {
-        "restore_points", "hyperv_vms", "hyperv_disks", "dedup_status",
-        "bitlocker_status", "storage_pools", "physical_disk_reliability",
-        "defender_status",
-    }
-
-    command_collectors = (
+    command_collectors: list[tuple[str, Callable[[], CollectorResult]]] = [
         ("system_memory_status", lambda: collect_system_memory_status()),
         ("privacy_consent_store", lambda: collect_privacy_consent_store()),
         ("browser_privacy_footprints", lambda: collect_browser_privacy_footprints()),
-        ("orphaned_app_data", lambda: collect_orphaned_app_data(installed_apps=installed_apps, directory_sizes=directory_sizes)),
         ("winget_upgrade_summary", lambda: _named(["winget.exe", "upgrade", "--include-unknown"], "winget_upgrade_summary", 45)),
         ("wsl_registry", lambda: _collect_wsl_registry()),
         ("wsl_list", lambda: _named(["wsl.exe", "--list", "--verbose"], "wsl_list", 35)),
@@ -2071,7 +2299,6 @@ def collect_optional_system_inventory(
         ("reserved_storage_state", lambda: _named(["dism.exe", "/Online", "/Get-ReservedStorageState", "/English"], "reserved_storage_state", 60)),
         ("compact_os_state", lambda: _named(["compact.exe", "/CompactOS:query"], "compact_os_state", 45)),
         ("ntfs_mft_status", lambda: collect_ntfs_mft_status(root)),
-        ("winget_catalog_correlation", lambda: collect_winget_catalog_correlation(installed_apps=installed_apps)),
         ("browser_extensions", lambda: collect_browser_extensions()),
         ("extended_persistence", lambda: collect_extended_persistence()),
         ("alternate_data_streams", lambda: collect_alternate_data_streams(root=root)),
@@ -2082,48 +2309,16 @@ def collect_optional_system_inventory(
         ("network_adapters_telemetry", lambda: collect_network_adapters_telemetry()),
         ("crash_dumps_inventory", lambda: collect_crash_dumps_inventory()),
         ("recycle_bin_metrics", lambda: collect_recycle_bin_metrics(root=root)),
-    )
+        ("drive_media_types", lambda: collect_drive_media_types(root=root)),
+    ]
 
-    # Collectors that dominate wall-clock time but add little to a storage /
-    # cleanup decision. They run only for the forensics profile; the dashboard
-    # exposes the useful ones (app updates, component store analysis) as
-    # explicit on-demand actions instead of making every scan wait for them.
-    heavy_command_names = {
-        "winget_upgrade_summary",      # network + 10-45 s
-        "winget_catalog_correlation",  # second winget run, network
-        "component_store_analysis",    # DISM /AnalyzeComponentStore, minutes, admin
-        "driver_store_inventory",      # pnputil /files, slow on large driver stores
-        "docker_buildx_disk_usage",    # can hang while Docker Desktop starts
-    }
-    heavy_ps_names = {"third_party_drivers"}  # Win32_PnPSignedDriver enumerates every device
-    if skip:
-        command_collectors = tuple(row for row in command_collectors if row[0] not in skip)
-        for key in skip:
-            ps.pop(key, None)
-    if profile != "forensics":
-        command_collectors = tuple(row for row in command_collectors if row[0] not in heavy_command_names)
-        for key in heavy_ps_names:
-            ps.pop(key, None)
-
-    has_drive_collectors = bool(drive and re.match(r"^[A-Za-z]:$", drive))
-    jobs: list[tuple[str, Callable[[], Any]]] = []
-
-    # Cheap CIM queries share one PowerShell process; queries known to be slow
-    # (or optional Hyper-V/storage cmdlets that can block) get their own
-    # process so one slow query cannot hold up the rest.
-    slow_ps = {"hyperv_vms", "hyperv_disks", "physical_disk_reliability", "third_party_drivers", "defender_status"}
-    batched = {k: v for k, v in ps.items() if k not in slow_ps}
-    if batched:
-        jobs.append(("cim_batch", lambda: _powershell_json_batch(batched, "cim_batch", timeout=120)))
-    for key, script in ps.items():
-        if key in slow_ps:
-            jobs.append((key, lambda key=key, script=script: _powershell_json(script, key, timeout=150 if key != "defender_status" else 75)))
-    jobs.extend(command_collectors)
-    if has_drive_collectors:
-        jobs.append(("ntfs_info", lambda: _named(["fsutil.exe", "fsinfo", "ntfsinfo", drive], "ntfs_info", 45)))
-        jobs.append(("usn_journal", lambda: _named(["fsutil.exe", "usn", "queryjournal", drive], "usn_journal", 45)))
+    if re.match(r"^[A-Za-z]:$", drive or ""):
+        command_collectors += [
+            ("ntfs_info", lambda: _named(["fsutil.exe", "fsinfo", "ntfsinfo", drive], "ntfs_info", 45)),
+            ("usn_journal", lambda: _named(["fsutil.exe", "usn", "queryjournal", drive], "usn_journal", 45)),
+        ]
     if profile == "forensics":
-        jobs.extend((
+        command_collectors += [
             ("vss_shadows", lambda: _named(["vssadmin.exe", "list", "shadows"], "vss_shadows", 60)),
             ("virtualbox_vms", lambda: _named(["VBoxManage.exe", "list", "vms"], "virtualbox_vms", 45)),
             ("virtualbox_disks", lambda: _named(["VBoxManage.exe", "list", "hdds"], "virtualbox_disks", 60)),
@@ -2132,76 +2327,43 @@ def collect_optional_system_inventory(
                 "appx_packages_all_users",
                 timeout=120,
             )),
-        ))
+        ]
 
-    def _mark_optional(result: CollectorResult) -> CollectorResult:
-        error_text = str(result.error or "").casefold()
-        if result.name in optional_feature_collectors and not result.ok and any(token in error_text for token in (
-            "commandnotfoundexception", "is not recognized", "not recognized as the name", "no msft_", "not supported",
-        )):
-            result.applicable = False
-            result.error = "Optional Windows feature/cmdlet is unavailable: " + str(result.error or "")
-        return result
+    inventory = HostInventory()
+    for name, script in ps.items():
+        inventory.add(name, lambda name=name, script=script: _powershell_collector(name, script))
+    for name, collect in command_collectors:
+        inventory.add(name, collect)
+    return inventory
 
-    total = len(jobs)
-    order = {name: idx for idx, (name, _) in enumerate(jobs)}
-    finished: dict[str, list[CollectorResult]] = {}
-    # These collectors are subprocess/IO bound, so threads give near-linear
-    # wall-clock savings. Results are re-ordered to the deterministic job order.
-    workers = max(1, min(_COLLECTOR_WORKERS, total or 1))
-    pool = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="reconspace-collector")
-    try:
-        queue = list(jobs)
-        futures: dict[Any, str] = {}
-        pending: set[Any] = set()
-        done_count = 0
-        cancelled = False
 
-        def submit_next() -> None:
-            nonlocal cancelled
-            # Jobs are submitted lazily so cancellation stops new process
-            # launches immediately instead of after the whole queue drains.
-            while queue and len(pending) < workers:
-                if cancel and cancel():
-                    cancelled = True
-                    return
-                name, fn = queue.pop(0)
-                fut = pool.submit(fn)
-                futures[fut] = name
-                pending.add(fut)
-
-        submit_next()
-        while pending:
-            done, _ = wait(pending, timeout=0.25, return_when=FIRST_COMPLETED)
-            for fut in done:
-                pending.discard(fut)
-                name = futures[fut]
-                done_count += 1
-                try:
-                    value = fut.result()
-                except Exception as exc:  # defensive: a collector bug must not abort the audit
-                    value = CollectorResult(name=name, ok=False, error=f"{type(exc).__name__}: {exc}")
-                rows = value if isinstance(value, list) else [value]
-                finished[name] = [_mark_optional(row) for row in rows]
-                if progress:
-                    progress({
-                        "phase": "windows_deep_inventory",
-                        "item": name,
-                        "done": done_count,
-                        "total": total,
-                        "detail": f"Checked {name.replace('_', ' ')} ({done_count}/{total})",
-                    })
-            if cancelled or (cancel and cancel()):
-                cancelled = True
-                # Running subprocesses finish on their own timeouts; nothing new starts.
-                break
-            submit_next()
-    finally:
-        pool.shutdown(wait=False, cancel_futures=True)
-
-    for name in sorted(finished, key=order.get):
-        collectors.extend(finished[name])
-    return collectors
+def collect_optional_system_inventory(
+    root: str = "C:\\",
+    profile: str = "deep",
+    cancel: Callable[[], bool] | None = None,
+    progress: Callable[[dict[str, Any]], None] | None = None,
+    installed_apps: list[ApplicationRecord] | None = None,
+    directory_sizes: dict[str, int] | None = None,
+    index: StorageIndex | None = None,
+    started: HostInventory | None = None,
+) -> list[CollectorResult]:
+    if not IS_WINDOWS:
+        return [CollectorResult(name="system_inventory", ok=False, error="Windows-only collector", applicable=False)]
+    inventory = started or start_host_inventory(root, profile)
+    inventory.add("application_caches", lambda: collect_application_caches(index))
+    inventory.add("orphaned_app_data", lambda: collect_orphaned_app_data(installed_apps=installed_apps, directory_sizes=directory_sizes))
+    inventory.add("winget_catalog_correlation", lambda: collect_winget_catalog_correlation(installed_apps=installed_apps))
+    if index is not None:
+        for name, collect in (
+            ("wsl_docker_vhdx", collect_wsl_docker_vhdx),
+            ("legacy_package_stores", collect_legacy_package_stores),
+            ("cloud_sync_residue", collect_cloud_sync_residue),
+            ("archive_directory_correlations", collect_archive_directory_correlations),
+            ("ephemeral_dev_builds", collect_ephemeral_dev_builds),
+        ):
+            inventory.add(name, lambda collect=collect: collect(root=root, index=index))
+        inventory.add("app_installer_correlations", lambda: collect_app_installer_correlations(installed_apps=installed_apps, root=root, index=index))
+    return inventory.wait(cancel, progress)
 
 
 def basic_platform_info() -> dict[str, str]:

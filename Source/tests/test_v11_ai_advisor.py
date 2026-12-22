@@ -172,11 +172,11 @@ class AIAdvisorCoreTests(unittest.TestCase):
     def test_ai_provider_config_resolution(self):
         cfg_openai = AIProviderConfig(provider="openai")
         self.assertEqual(cfg_openai.resolve_endpoint(), "https://api.openai.com/v1/chat/completions")
-        self.assertEqual(cfg_openai.resolve_model(), "gpt-4o")
+        self.assertEqual(cfg_openai.resolve_model(), "gpt-6-luna")
 
         cfg_anthropic = AIProviderConfig(provider="anthropic")
         self.assertEqual(cfg_anthropic.resolve_endpoint(), "https://api.anthropic.com/v1/messages")
-        self.assertEqual(cfg_anthropic.resolve_model(), "claude-3-5-sonnet-20241022")
+        self.assertEqual(cfg_anthropic.resolve_model(), "claude-opus-5-5")
 
         cfg_gemini = AIProviderConfig(provider="gemini", model="gemini-1.5-pro")
         self.assertIn("gemini-1.5-pro", cfg_gemini.resolve_endpoint())

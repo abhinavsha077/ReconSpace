@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://reconspace.local/schemas/benchmark-report.schema.json",
+  "title": "ReconSpace Benchmark Report Schema v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "report_id",
+    "scan_id",
+    "created_at",
+    "mode",
+    "status",
+    "context",
+    "profiles",
+    "scores",
+    "assessments",
+    "limitations"
+  ],
+  "properties": {
+    "$schema": { "type": "string" },
+    "schema_version": { "const": "1.0.0" },
+    "engine_version": { "type": "string" },
+    "catalog_hash": { "type": "string" },
+    "scoring_version": { "type": "string" },
+    "report_id": { "type": "string" },
+    "scan_id": { "type": "string" },
+    "created_at": { "type": "string" },
+    "completed_at": { "type": ["string", "null"] },
+    "duration_ms": { "type": "number" },
+    "mode": { "enum": ["effective", "conformance"] },
+    "status": { "enum": ["complete", "partial", "cancelled", "failed"] },
+    "context": { "type": "object" },
+    "profiles": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "scores": { "type": "object" },
+    "assessments": {
+      "type": "array",
+      "items": { "type": "object" }
+    },
+    "evidence": { "type": "object" },
+    "collector_diagnostics": { "type": "object" },
+    "limitations": {
+      "type": "array",
+      "items": { "type": "string" }
+    }
+  }
+}

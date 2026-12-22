@@ -62,10 +62,10 @@ class WebAppTests(unittest.TestCase):
 
     def test_landing_artwork_is_a_local_packaged_png(self):
         from importlib.resources import files
-        with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/assets/care-desktop.png", timeout=3) as response:
-            self.assertEqual(response.headers.get("Content-Type"), "image/png")
+        with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/assets/care-smart.webp", timeout=3) as response:
+            self.assertEqual(response.headers.get("Content-Type"), "image/webp")
             self.assertEqual(response.headers.get("X-Content-Type-Options"), "nosniff")
-            self.assertEqual(response.read(), files("reconspace").joinpath("assets/care-desktop.png").read_bytes())
+            self.assertEqual(response.read(), files("reconspace").joinpath("assets/care-smart.webp").read_bytes())
 
     def test_asset_route_does_not_expose_other_local_files(self):
         status, _ = self.request("/assets/../webapp.py")
@@ -149,6 +149,39 @@ class WebAppTests(unittest.TestCase):
             "summary": {"reclaimable_bytes": 1000},
         }
         status, text = self.request("/api/ai-review", method="POST", body={"report": sample, "provider": "heuristic"})
+        self.assertEqual(status, 200)
+        data = json.loads(text)
+        self.assertTrue(data.get("ok"))
+        self.assertIn("summary_verdict", data)
+
+    def test_ai_clis_endpoint_returns_detected_list(self):
+        status, text = self.request("/api/ai-clis")
+        self.assertEqual(status, 200)
+        data = json.loads(text)
+        self.assertTrue(data.get("ok"))
+        self.assertIn("clis", data)
+        self.assertIsInstance(data["clis"], list)
+        ids = [c["id"] for c in data["clis"]]
+        self.assertIn("antigravity", ids)
+        self.assertIn("codex", ids)
+
+    def test_ai_review_post_with_cli_provider_fallback(self):
+        sample = {
+            "version": "1.1",
+            "root": "C:\\",
+            "findings": [{"id": "t1", "category": "system_cache", "severity": "warn", "title": "Old cache", "reclaimable_bytes": 1000}],
+            "summary": {"reclaimable_bytes": 1000},
+        }
+        status, text = self.request(
+            "/api/ai-review",
+            method="POST",
+            body={
+                "report": sample,
+                "provider": "codex",
+                "cli_command": "nonexistent_fake_codex_bin_xyz",
+                "fallback_to_heuristic": True,
+            },
+        )
         self.assertEqual(status, 200)
         data = json.loads(text)
         self.assertTrue(data.get("ok"))

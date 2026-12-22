@@ -11,8 +11,9 @@ class CareExperienceTests(unittest.TestCase):
         html = _html()
         self.assertNotIn('__CARE_MOTION__', html)
         self.assertNotIn('__SPACE_LENS__', html)
-        for name in ('desktop', 'storage', 'protection', 'performance', 'applications', 'clutter'):
-            self.assertTrue(files('reconspace').joinpath('assets', f'care-{name}.png').read_bytes().startswith(b'\x89PNG'))
+        for name in ('smart', 'cleanup', 'protection', 'performance', 'applications', 'clutter'):
+            image = files('reconspace').joinpath('assets', f'care-{name}.webp').read_bytes()
+            self.assertEqual((image[:4], image[8:12]), (b'RIFF', b'WEBP'))
         self.assertIn('id="motionPreference"', html)
         self.assertIn('prefers-reduced-motion', html)
         self.assertIn('visibilitychange', html)

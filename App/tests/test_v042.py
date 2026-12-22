@@ -1,3 +1,5 @@
+import threading
+import time
 import argparse
 import json
 import tempfile
@@ -24,32 +26,40 @@ class CancellationTests(unittest.TestCase):
             if payload.get("phase") == "applications":
                 cancelled = True
 
-        # Host inventory now starts in the background alongside the filesystem
-        # walk, so the invariant is that later analysis phases never start.
         with tempfile.TemporaryDirectory() as td, mock.patch.object(
-            engine, "collect_installed_applications", return_value=([], [])
-        ), mock.patch.object(engine, "build_application_footprints") as footprints:
+            engine, "collect_installed_applications"
+        ) as applications:
             with self.assertRaises(ScanCancelled):
                 engine.run_audit(
                     engine.AuditConfig(root=td, profile="quick"),
                     progress=progress,
                     cancel=lambda: cancelled,
                 )
-        footprints.assert_not_called()
+        applications.assert_not_called()
 
     def test_optional_inventory_stops_between_collectors(self):
         from reconspace import windows_collectors as wc
 
-        checks = iter((False, True))
-        with mock.patch.object(wc, "IS_WINDOWS", True), mock.patch.object(wc, "_COLLECTOR_WORKERS", 1), mock.patch.object(
-            wc, "_powershell_json_batch", return_value=[CollectorResult("one", True, {})]
-        ) as batch, mock.patch.object(
-            wc, "_powershell_json", return_value=CollectorResult("two", True, {})
-        ) as powershell:
-            rows = wc.collect_optional_system_inventory(cancel=lambda: next(checks, True))
-        self.assertEqual(len(rows), 1)
-        batch.assert_called_once()
-        powershell.assert_not_called()
+        with mock.patch.object(wc, "IS_WINDOWS", True), mock.patch.object(
+            wc, "_powershell_json", return_value=CollectorResult("one", True, {})
+        ), mock.patch.object(wc, "_run_read_only", return_value=CollectorResult("one", True, "")):
+            inventory = wc.HostInventory(workers=1)
+            started, release = threading.Event(), threading.Event()
+            ran = []
+
+            def slow():
+                started.set()
+                release.wait(5)
+                return CollectorResult("slow", True)
+
+            inventory.add("slow", slow)
+            inventory.add("never", lambda: ran.append(1))
+            started.wait(5)
+            rows = inventory.wait(cancel=lambda: True)
+            release.set()
+            time.sleep(0.1)
+        self.assertEqual(rows, [])
+        self.assertEqual(ran, [])
 
 
 class ReportBoundaryTests(unittest.TestCase):
@@ -85,8 +95,7 @@ class CliBoundaryTests(unittest.TestCase):
 
     def test_port_is_bounded(self):
         self.assertEqual(_port("8765"), 8765)
-        # 0 asks the OS for any free port (used by the desktop app).
-        self.assertEqual(_port("0"), 0)
+        self.assertEqual(_port("0"), 0)  # the desktop app asks for any free port
         for value in ("-1", "65536", "abc"):
             with self.subTest(value=value), self.assertRaises(argparse.ArgumentTypeError):
                 _port(value)

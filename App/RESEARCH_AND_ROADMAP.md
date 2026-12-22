@@ -133,7 +133,7 @@ To build an unmatched desktop utility, we researched and synthesized techniques 
 - [x] Standard Microsoft administrative PowerShell inspection recipes with 1-click clipboard copy.
 
 ### Phase 2: Accelerated Traversal & Package Manager Catalog (v0.8.0) — **Completed**
-- [x] Optional direct NTFS `$MFT` read-only scanner backend for near-instant C:\ volume enumeration on NTFS partitions (`reconspace/ntfs.py`).
+- [x] Optional direct NTFS `$MFT` read-only scanner backend for whole-drive scans of hard disks (`reconspace/mft.py`, finished in 1.7.0; `ntfs.py` only reads drive statistics).
 - [x] Deep WinGet catalog correlation: Matching installed software against `winget search`/`list` manifests for automated version currency checks.
 - [x] Browser extension & add-on auditing (Chrome, Firefox, Edge, Brave) via manifest inspection and sensitive permission risk profiling.
 - [x] Memory working set trimming recipe (`EmptyWorkingSet` via Win32 ctypes) in Performance Hub.
