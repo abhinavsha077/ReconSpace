@@ -9,7 +9,7 @@
 from __future__ import annotations
 
 import os
-from typing import Any
+from typing import Any, Callable
 
 from . import history, smartcare
 from .runner import (
@@ -73,8 +73,14 @@ def _clean_junk(category_id: str, path: str, running: set[str], dry_run: bool) -
     return {"status": "recycled" if moved else "skipped", "moved_bytes": outcome["freed_bytes"], "detail": outcome["detail"]}
 
 
-def clean_selected(scan: smartcare.SmartScanResult, item_ids: list[str], confirm: bool = False, dry_run: bool = False) -> dict[str, Any]:
-    """Move the chosen items to the Recycle Bin and report what happened to each."""
+def clean_selected(
+    scan: smartcare.SmartScanResult, item_ids: list[str], confirm: bool = False, dry_run: bool = False,
+    progress: Callable[[list[str]], None] | None = None,
+) -> dict[str, Any]:
+    """Move the chosen items to the Recycle Bin and report what happened to each.
+
+    ``progress`` is called with the IDs dealt with so far.
+    """
     if confirm is not True and not dry_run:
         return {"ok": False, "error": "Cleaning needs explicit confirmation."}
     known = {item.id: (category, item) for category in scan.categories for item in category.items}
@@ -95,6 +101,8 @@ def clean_selected(scan: smartcare.SmartScanResult, item_ids: list[str], confirm
             row.update(status="kept", detail="This copy stays.")
         elif category.id in smartcare.TARGETS:
             row.update(_clean_junk(category.id, item.path, running, dry_run))
+            if progress:
+                progress([r["id"] for r in rows])
         elif _norm(item.path) in files:
             row.update(status="skipped", detail="Already picked in another list.")
         else:

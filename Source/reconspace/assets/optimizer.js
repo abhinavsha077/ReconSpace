@@ -304,7 +304,7 @@
     const confirmed = window.confirm(
       `Apply ${count} selected optimizations?\n\n` +
       `• Windows makes a restore point first, or ReconSpace backs up the affected registry keys.\n` +
-      `• Setting and service changes can be undone from Rollback History.\n` +
+      `• Setting and service changes can be undone from Undo history.\n` +
       `• Cleaned files go to the Recycle Bin. Windows update cleanup is permanent.`
     );
     if (!confirmed) return;
@@ -377,7 +377,7 @@
     if (res.ledger_path && !isDryRun) {
       html += `
         <div class="notice" style="margin-bottom:14px;">
-          <b>Undo is available</b> in Rollback History.<br>
+          <b>Undo is available</b> in Undo history.<br>
           <small>${res.restore_point_created ? 'Windows also created a restore point.' : res.registry_backup_created ? 'The affected registry keys were also backed up.' : ''} Some changes take effect after you sign out or restart.</small>
         </div>
       `;

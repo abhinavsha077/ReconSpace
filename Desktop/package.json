@@ -1,14 +1,14 @@
 {
   "name": "reconspace-desktop",
   "productName": "ReconSpace",
-  "version": "1.8.0",
+  "version": "1.9.0",
   "description": "ReconSpace for Windows: Smart Care cleanup and a read-only full audit in a native desktop window",
   "main": "main.js",
   "private": true,
   "license": "MIT",
   "scripts": {
     "start": "electron .",
-    "icon": "python scripts/make_icon.py",
+    "icon": "electron scripts/make-icon.js",
     "engine": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/prepare-engine.ps1",
     "dist:win": "electron-builder --win nsis --x64 --publish never"
   },

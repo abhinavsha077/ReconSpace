@@ -168,7 +168,7 @@ ${held?`<p class="small">${held} other selected item${held===1?' is':'s are'} pl
 </div>
 <div class="flow-clean-preview">
   ${items.slice(0,15).map(r=>`<div class="flow-clean-path"><span>${esc(title(r))}${r.item.paths?` · keeping ${esc(r.item.recommended_keep||r.item.paths[0])}`:''}</span><code>${esc(cleanTargets(r).join(' · '))}</code></div>`).join('')}
-  ${items.length>15?`<small style="color:var(--text-dim, #8faeb8)">...and ${items.length-15} more items</small>`:''}
+  ${items.length>15?`<small style="color:var(--text-dim, #ac9ba0)">...and ${items.length-15} more items</small>`:''}
 </div>
 <div class="flow-dialog-actions">
   <button type="button" class="secondary" onclick="document.querySelector('#flowDialog').close()">Cancel</button>

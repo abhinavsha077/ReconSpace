@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "reconspace"
-version = "1.8.0"
+version = "1.9.0"
 description = "Windows storage intelligence, benchmark auditor, and reversible system optimization suite"
 requires-python = ">=3.11"
 dependencies = []
@@ -16,7 +16,7 @@ reconspace = "reconspace.cli:main"
 include = ["reconspace*"]
 
 [tool.setuptools.package-data]
-reconspace = ["assets/*.css", "assets/*.webp", "assets/*.md", "assets/*.js", "benchmark/data/*.json"]
+reconspace = ["assets/*.css", "assets/*.webp", "assets/*.svg", "assets/*.md", "assets/*.js", "benchmark/data/*.json"]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]

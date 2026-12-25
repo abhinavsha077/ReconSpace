@@ -1,22 +1,24 @@
 # Artwork
 
-## Section illustrations (1.8)
+## Section illustrations (1.9)
 
-`care-smart.webp`, `care-cleanup.webp`, `care-protection.webp`, `care-performance.webp`, `care-applications.webp` and `care-clutter.webp` were generated for ReconSpace on 2026-12-22 with Codex and its built-in image generation tool, then resized to 768x768 and saved as WebP. They are original. No MacPaw image or logo is shipped.
+`care-smart.webp`, `care-cleanup.webp`, `care-protection.webp`, `care-performance.webp`, `care-applications.webp` and `care-clutter.webp` were generated for ReconSpace on 2026-12-22 and 2026-12-23 with Codex and its built-in image generation tool, then resized and saved as WebP. They are original. No MacPaw image or logo is shipped.
 
-Shared direction: one glossy 3D glass object, front view, soft studio light, transparent background, no text, no logo, no floor shadow, filling about 80 percent of the frame.
+Shared direction: one glossy glass medallion with a pale symbol inside, front view, soft studio light, transparent background, no text, no logo.
 
 | File | Object | Colour |
 |---|---|---|
-| `care-smart` | Computer monitor with a glowing wave and a small star | Ocean blue, aqua, mint |
-| `care-cleanup` | Disc with one slice lifting away | Green, lime |
-| `care-protection` | Shield with a tick | Red, rose |
-| `care-performance` | Speed gauge with a lightning bolt | Orange, amber |
-| `care-applications` | Three stacked blocks | Royal blue, sky blue |
-| `care-clutter` | Open folder with three sheets | Teal |
+| `care-smart` | Computer monitor with two sparkles | Coral, crimson |
+| `care-cleanup` | Round medallion with a brush | Green |
+| `care-protection` | Shield with a keyhole | Red |
+| `care-performance` | Diamond with a lightning bolt | Orange, amber |
+| `care-applications` | Rounded square with four tiles | Blue |
+| `care-clutter` | Flower shape with two sheets | Teal |
 
-The first `care-smart` was violet and was redrawn: ReconSpace does not use purple.
+ReconSpace does not use purple. The section colours live in `theme.css` and match these objects. Navigation icons are original inline SVG.
 
-The section colours live in `theme.css` and match these objects. Navigation icons are original inline SVG.
+## Logo
 
-The 1.3 family (pearl and icy blue PNGs) that these replace is in the Git history, along with its prompts.
+`logo.svg` is a hand-drawn vector based on a Codex concept: a disk with a quarter freed, and a sparkle in the space. The app, the favicon, the splash screen and the Windows icon all come from this file.
+
+Earlier illustrations are in the Git history.

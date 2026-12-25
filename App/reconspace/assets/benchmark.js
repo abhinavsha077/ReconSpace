@@ -151,7 +151,7 @@
         alert(data.error || 'Failed to start audit scan');
         if (runBtn) {
           runBtn.disabled = false;
-          runBtn.innerHTML = '✦ Run Benchmark Audit';
+          runBtn.innerHTML = 'Run benchmark';
         }
       }
     })
@@ -159,7 +159,7 @@
       console.error('Audit launch error:', err);
       if (runBtn) {
         runBtn.disabled = false;
-        runBtn.innerHTML = '✦ Run Benchmark Audit';
+        runBtn.innerHTML = 'Run benchmark';
       }
     });
   }
@@ -178,7 +178,7 @@
             const runBtn = document.getElementById('benchmarkRunBtn');
             if (runBtn) {
               runBtn.disabled = false;
-              runBtn.innerHTML = '✦ Run Benchmark Audit';
+              runBtn.innerHTML = 'Run benchmark';
             }
           }
         })
@@ -187,7 +187,7 @@
           const runBtn = document.getElementById('benchmarkRunBtn');
           if (runBtn) {
             runBtn.disabled = false;
-            runBtn.innerHTML = '✦ Run Benchmark Audit';
+            runBtn.innerHTML = 'Run benchmark';
           }
         });
     }, 600);

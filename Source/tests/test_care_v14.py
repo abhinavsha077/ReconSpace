@@ -12,7 +12,7 @@ class GuidedCareTests(unittest.TestCase):
         self.assertNotIn('__CARE_FLOW__', html)
         for element in ('flowNavigation', 'flowContent', 'flowDialog'):
             self.assertIn(f'id="{element}"', html)
-        for hook in ('CareFlow.enterPage(name)', 'CareFlow.scanFailed()',
+        for hook in ("CareFlow.enterPage(careView?'care':name)", 'CareFlow.scanFailed()',
                      'CareFlow.scanFinished(currentPage)', 'CareFlow.cancelled()', 'CareFlow.failed()'):
             self.assertIn(hook, html)
         self.assertIn('body[data-flow-stage=review]', html)

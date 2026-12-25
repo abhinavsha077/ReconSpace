@@ -38,7 +38,7 @@ const CareMotion = (() => {
     const page=document.body.dataset.page;
     const panel=page==='home'?document.querySelector('#careResults:not(.hidden), #scanComposer:not(.hidden)'):document.querySelector('#moduleIntro:not(.hidden)');
     if(!panel)return;
-    const objects=[...panel.querySelectorAll('.result-card,.care-tile,.module-welcome,.smart-copy,.care-visual,.landing-art,.landing-copy,.landing-foot')].slice(0,8);
+    const objects=[...panel.querySelectorAll('.result-card,.care-tile,.module-welcome,.smart-copy,.care-visual')].slice(0,8);
     objects.forEach((element,index)=>animate(element,[{opacity:0,transform:'translateY(12px)'},{opacity:1,transform:'translateY(0)'}],{duration:390,delay:index*45,easing:'cubic-bezier(.22,1,.36,1)'}));
   }
   function phaseArtwork(name){
@@ -58,6 +58,18 @@ const CareMotion = (() => {
       if(incoming)await incoming.finished.catch(()=>{});
     })();
     return {ready:Promise.resolve(),finished,skipTransition(){skipped=true;outgoing?.cancel();incoming?.cancel();}};
+  }
+  // Change what is on screen with a shared transition. `kind` sets the direction: up, down, zoom or back.
+  let changing=null;
+  function change(kind,update,done=()=>{}){
+    changing?.skipTransition();
+    document.documentElement.dataset.vt=kind;
+    const draw=()=>{update();marker();};
+    if(reduced()||document.hidden||!document.startViewTransition){changing=null;draw();done();return null;}
+    const mine=changing=document.startViewTransition(draw);
+    mine.ready.catch(()=>{});mine.updateCallbackDone.then(done,()=>{});
+    mine.finished.catch(()=>{}).then(()=>{if(changing===mine)changing=null;});
+    return mine;
   }
   document.addEventListener('pointermove',event=>{
     if(reduced()||!precisePointer.matches||document.hidden)return;
@@ -80,7 +92,7 @@ const CareMotion = (() => {
   document.addEventListener('pointerout',event=>{if(tiltedElement&&!(event.relatedTarget instanceof Node&&tiltedElement.contains(event.relatedTarget)))resetTilt();},{passive:true});
   document.addEventListener('visibilitychange',sync);systemMotion.addEventListener('change',sync);
   window.addEventListener('resize',marker,{passive:true});sync();
-  return {reduced,setPreference,sync,cancel,reveal,marker,animate,phaseArtwork,stage};
+  return {reduced,setPreference,sync,cancel,reveal,marker,animate,phaseArtwork,stage,change};
 })();
 
 function careArtwork(name,extraClass=''){

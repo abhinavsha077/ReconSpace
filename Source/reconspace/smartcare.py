@@ -14,6 +14,7 @@ import stat as statmod
 import threading
 import time
 import uuid
+from collections import Counter
 from concurrent.futures import Future, ThreadPoolExecutor, wait
 from dataclasses import asdict, dataclass, field
 from typing import Any, Callable, Iterator
@@ -420,6 +421,10 @@ def _scan_clutter(scan_id: str, cancel: CancelCheck | None) -> tuple[list[CareCa
     return [large, installers, copies], groups
 
 
+# The sections _inventory() reports on.
+_HOST_MODULES = ("protection", "performance", "applications")
+
+
 def _inventory() -> dict[str, Any]:
     """Quick host facts for the tiles."""
     jobs: dict[str, Callable[[], Any]] = {
@@ -464,13 +469,16 @@ def run_smart_scan(progress: Callable[[dict[str, Any]], None] | None = None, can
     lock = threading.Lock()
     done = 0
     total = len(JUNK_TARGETS) + 2
+    waiting = Counter(target.module for target in JUNK_TARGETS) + Counter(("clutter", *_HOST_MODULES))
 
-    def submit(label: str, job: Callable[..., Any], *args: Any) -> Future:
+    def submit(modules: tuple[str, ...], label: str, job: Callable[..., Any], *args: Any) -> Future:
         def finished(_: Future) -> None:
             nonlocal done
             with lock:
                 done += 1
-                state = {"phase": "smart_scan", "done": done, "total": total, "detail": label}
+                waiting.subtract(modules)
+                finished_modules = [name for name, left in waiting.items() if left <= 0]
+                state = {"phase": "smart_scan", "done": done, "total": total, "detail": label, "finished": finished_modules}
             if progress:
                 progress(state)
 
@@ -480,9 +488,9 @@ def run_smart_scan(progress: Callable[[dict[str, Any]], None] | None = None, can
 
     try:
         # The slowest jobs first, so they do not wait behind the quick ones.
-        clutter = submit("Large, old and duplicate files", _scan_clutter, scan_id, cancel)
-        facts = submit("Apps, startup and protection", _inventory)
-        targets = {t.id: submit(t.label, _scan_target, t, scan_id, admin, running, cancel) for t in JUNK_TARGETS}
+        clutter = submit(("clutter",), "Large, old and duplicate files", _scan_clutter, scan_id, cancel)
+        facts = submit(_HOST_MODULES, "Apps, startup and protection", _inventory)
+        targets = {t.id: submit((t.module,), t.label, _scan_target, t, scan_id, admin, running, cancel) for t in JUNK_TARGETS}
         pending: set[Future] = {clutter, facts, *targets.values()}
         while pending:
             if cancel and cancel():

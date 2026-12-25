@@ -143,13 +143,3 @@ ${app.note ? `<p><b>${esc(app.note)}</b></p>` : ''}
   }
   return {html, init, reload, uninstall, leftovers, cleanLeftovers};
 })();
-
-/* What ReconSpace has done on this PC. */
-async function showHistory(){
-  let found;
-  try { found = await rsApi('/api/history'); }
-  catch(error){ rsMessage('Could not open the history', error.message); return; }
-  const rows = found.entries.map(e => `<div class="flow-clean-path"><span>${esc(new Date(e.time * 1000).toLocaleString())}${e.freed_bytes ? ` · ${bytes(e.freed_bytes)} freed` : e.moved_bytes ? ` · ${bytes(e.moved_bytes)} to Recycle Bin` : ''}</span><code>${esc(e.title)}</code></div>`).join('');
-  rsDialog(`<h2>History</h2><p>${!found.entries.length ? 'Nothing has been cleaned or changed yet.' : found.freed_bytes ? `${bytes(found.freed_bytes)} freed in total.` : 'No space freed yet. That happens when you empty the Recycle Bin.'}</p>
-${rows ? `<div class="flow-clean-preview">${rows}</div>` : ''}<div class="flow-dialog-actions"><button type="button" onclick="rsCloseDialog()">Close</button></div>`);
-}

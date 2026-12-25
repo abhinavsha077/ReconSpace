@@ -16,7 +16,7 @@
   justify-content: space-between;
   gap: 12px;
   padding: 16px 20px;
-  background: var(--surface-card, #162238);
+  background: var(--surface-card, #2c2225);
   border: 1px solid var(--border, rgba(255, 255, 255, 0.08));
   border-radius: 12px;
 }
@@ -29,8 +29,8 @@
 }
 
 .benchmark-select {
-  background: var(--card, #1c2b46);
-  color: var(--text, #f1f5f9);
+  background: var(--card, #372b2e);
+  color: var(--text, #f7f3f4);
   border: 1px solid var(--border, rgba(255, 255, 255, 0.12));
   padding: 8px 12px;
   border-radius: 8px;
@@ -50,7 +50,7 @@
 
 .benchmark-mode-btn {
   background: transparent;
-  color: var(--text-dim, #94a3b8);
+  color: var(--text-dim, #ae9ea3);
   border: none;
   padding: 6px 14px;
   border-radius: 6px;
@@ -61,8 +61,8 @@
 }
 
 .benchmark-mode-btn.active {
-  background: var(--primary, #38bdf8);
-  color: #0f172a;
+  background: var(--primary, #c07087);
+  color: #21181b;
 }
 
 .benchmark-checkbox-label {
@@ -70,7 +70,7 @@
   align-items: center;
   gap: 6px;
   font-size: 13px;
-  color: var(--text, #e2e8f0);
+  color: var(--text, #ece6e8);
   cursor: pointer;
   user-select: none;
 }
@@ -80,7 +80,7 @@
   display: grid;
   grid-template-columns: 280px 1fr;
   gap: 24px;
-  background: linear-gradient(135deg, rgba(22, 34, 56, 0.95), rgba(16, 26, 44, 0.95));
+  background: linear-gradient(135deg, rgba(44,34,37, 0.95), rgba(34,26,28, 0.95));
   border: 1px solid var(--border, rgba(255, 255, 255, 0.1));
   border-radius: 16px;
   padding: 24px;
@@ -115,7 +115,7 @@
 
 .benchmark-donut-fill {
   fill: none;
-  stroke: #10b981;
+  stroke: #884155;
   stroke-width: 12;
   stroke-linecap: round;
   transition: stroke-dasharray 0.6s ease;
@@ -131,7 +131,7 @@
 .benchmark-gauge-pct {
   font-size: 32px;
   font-weight: 800;
-  color: var(--text, #f8fafc);
+  color: var(--text, #fbf9fa);
   line-height: 1;
 }
 
@@ -145,8 +145,8 @@
   text-transform: uppercase;
 }
 
-.grade-a { background: rgba(16, 185, 129, 0.2); color: #34d399; border: 1px solid #10b981; }
-.grade-b { background: rgba(56, 189, 248, 0.2); color: #38bdf8; border: 1px solid #0284c7; }
+.grade-a { background: rgba(136,65,85, 0.2); color: #a56275; border: 1px solid #884155; }
+.grade-b { background: rgba(192,112,135, 0.2); color: #c07087; border: 1px solid #8e3b53; }
 .grade-c { background: rgba(245, 158, 11, 0.2); color: #fbbf24; border: 1px solid #d97706; }
 .grade-f { background: rgba(239, 68, 68, 0.2); color: #f87171; border: 1px solid #ef4444; }
 
@@ -164,7 +164,7 @@
   display: flex;
   justify-content: space-between;
   font-size: 12px;
-  color: var(--text-dim, #94a3b8);
+  color: var(--text-dim, #ae9ea3);
   margin-bottom: 6px;
 }
 
@@ -177,7 +177,7 @@
 
 .benchmark-progress-fill {
   height: 100%;
-  background: linear-gradient(90deg, #38bdf8, #818cf8);
+  background: linear-gradient(90deg, #c07087, #d5a4b2);
   border-radius: 4px;
   transition: width 0.4s ease;
 }
@@ -195,7 +195,7 @@
   padding: 8px 14px;
   border-radius: 8px;
   font-size: 13px;
-  color: var(--text, #e2e8f0);
+  color: var(--text, #ece6e8);
 }
 
 .benchmark-stat-chip b {
@@ -225,7 +225,7 @@
 }
 
 .benchmark-cat-card {
-  background: var(--surface-card, #162238);
+  background: var(--surface-card, #2c2225);
   border: 1px solid var(--border, rgba(255, 255, 255, 0.08));
   border-radius: 12px;
   padding: 16px;
@@ -235,12 +235,12 @@
 
 .benchmark-cat-card:hover {
   transform: translateY(-2px);
-  border-color: rgba(56, 189, 248, 0.4);
+  border-color: rgba(192,112,135, 0.4);
 }
 
 .benchmark-cat-card.active {
-  border-color: #38bdf8;
-  background: rgba(56, 189, 248, 0.06);
+  border-color: #c07087;
+  background: rgba(192,112,135, 0.06);
 }
 
 .benchmark-cat-header {
@@ -253,18 +253,18 @@
 .benchmark-cat-title {
   font-size: 14px;
   font-weight: 700;
-  color: var(--text, #f8fafc);
+  color: var(--text, #fbf9fa);
 }
 
 .benchmark-cat-score {
   font-size: 16px;
   font-weight: 800;
-  color: #38bdf8;
+  color: #c07087;
 }
 
 .benchmark-cat-meta {
   font-size: 12px;
-  color: var(--text-dim, #94a3b8);
+  color: var(--text-dim, #ae9ea3);
   margin-top: 8px;
 }
 
@@ -287,7 +287,7 @@
 .benchmark-pill {
   background: rgba(255, 255, 255, 0.05);
   border: 1px solid var(--border, rgba(255, 255, 255, 0.08));
-  color: var(--text-dim, #94a3b8);
+  color: var(--text-dim, #ae9ea3);
   padding: 6px 12px;
   border-radius: 20px;
   font-size: 12px;
@@ -302,15 +302,15 @@
 }
 
 .benchmark-pill.active {
-  background: var(--primary, #38bdf8);
-  color: #0f172a;
-  border-color: var(--primary, #38bdf8);
+  background: var(--primary, #c07087);
+  color: #21181b;
+  border-color: var(--primary, #c07087);
 }
 
 .benchmark-search-input {
-  background: var(--card, #1c2b46);
+  background: var(--card, #372b2e);
   border: 1px solid var(--border, rgba(255, 255, 255, 0.12));
-  color: var(--text, #f8fafc);
+  color: var(--text, #fbf9fa);
   padding: 6px 12px;
   border-radius: 8px;
   font-size: 13px;
@@ -320,7 +320,7 @@
 
 /* Findings Table */
 .benchmark-table-wrap {
-  background: var(--surface-card, #162238);
+  background: var(--surface-card, #2c2225);
   border: 1px solid var(--border, rgba(255, 255, 255, 0.08));
   border-radius: 12px;
   overflow: hidden;
@@ -335,7 +335,7 @@
 
 .benchmark-table th {
   background: rgba(0, 0, 0, 0.25);
-  color: var(--text-dim, #94a3b8);
+  color: var(--text-dim, #ae9ea3);
   font-weight: 600;
   padding: 12px 16px;
   border-bottom: 1px solid var(--border, rgba(255, 255, 255, 0.08));
@@ -362,10 +362,10 @@
   text-transform: uppercase;
 }
 
-.status-pass { background: rgba(16, 185, 129, 0.2); color: #34d399; border: 1px solid #10b981; }
+.status-pass { background: rgba(136,65,85, 0.2); color: #a56275; border: 1px solid #884155; }
 .status-fail { background: rgba(239, 68, 68, 0.2); color: #f87171; border: 1px solid #ef4444; }
 .status-elev { background: rgba(245, 158, 11, 0.2); color: #fbbf24; border: 1px solid #d97706; }
-.status-unkn { background: rgba(148, 163, 184, 0.2); color: #cbd5e1; border: 1px solid #64748b; }
+.status-unkn { background: rgba(174,158,163, 0.2); color: #dbd1d4; border: 1px solid #806f74; }
 
 .benchmark-provenance-tag {
   display: inline-block;
@@ -373,7 +373,7 @@
   border-radius: 4px;
   font-size: 11px;
   background: rgba(255, 255, 255, 0.06);
-  color: var(--text-dim, #94a3b8);
+  color: var(--text-dim, #ae9ea3);
   margin-top: 4px;
 }
 
@@ -385,7 +385,7 @@
   width: 540px;
   max-width: 90vw;
   height: 100vh;
-  background: #111e35;
+  background: #281e21;
   border-left: 1px solid var(--border, rgba(255, 255, 255, 0.12));
   box-shadow: -10px 0 30px rgba(0, 0, 0, 0.5);
   z-index: 9999;
@@ -418,13 +418,13 @@
 }
 
 .benchmark-code-block {
-  background: #090f1d;
+  background: #161012;
   border: 1px solid rgba(255, 255, 255, 0.08);
   border-radius: 8px;
   padding: 12px;
   font-family: Consolas, monospace;
   font-size: 12px;
-  color: #38bdf8;
+  color: #c07087;
   white-space: pre-wrap;
   word-break: break-all;
   margin: 10px 0;

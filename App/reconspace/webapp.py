@@ -13,7 +13,7 @@ import webbrowser
 from functools import lru_cache
 from importlib.resources import files
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, quote, urlparse
 
 from . import __version__
 from .ai_advisor import (
@@ -156,11 +156,16 @@ class CareState:
         self.progress: dict = {"phase": "idle"}
         self.result: smartcare.SmartScanResult | None = None
         self.error = ""
+        self.cleaned: list[str] = []
         self.cancel_event = threading.Event()
 
     def snapshot(self) -> dict:
         with self.lock:
-            return {"running": self.running, "progress": self.progress, "has_result": self.result is not None, "error": self.error}
+            return {"running": self.running, "progress": self.progress, "has_result": self.result is not None, "error": self.error, "cleaned": self.cleaned}
+
+    def report_cleaned(self, item_ids: list[str]) -> None:
+        with self.lock:
+            self.cleaned = item_ids
 
     def _report(self, progress: dict) -> None:
         with self.lock:
@@ -271,6 +276,7 @@ def _sample_preview_report() -> dict[str, object]:
 
 
 def _html() -> str:
+    logo = "data:image/svg+xml," + quote(files("reconspace").joinpath("assets", "logo.svg").read_text(encoding="utf-8").strip())
     profiles = json.dumps({k: v for k, v in PROFILE_DEFAULTS.items()}, separators=(",", ":"))
     return r'''<!doctype html>
 <html lang="en">
@@ -278,116 +284,28 @@ def _html() -> str:
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
 <title>ReconSpace — Windows Storage Intelligence</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='18' fill='%23111e35'/%3E%3Ccircle cx='32' cy='32' r='18' fill='none' stroke='%2368dce5' stroke-width='4'/%3E%3Ccircle cx='32' cy='32' r='5' fill='%23dfffff'/%3E%3C/svg%3E" />
+<link rel="icon" href="__LOGO__" />
 <style>__CARE_CSS__</style>
 </head>
 <body data-page="care">
-<!-- Global SVG Gradient Definitions & Symbols -->
-<svg style="position:absolute;width:0;height:0;overflow:hidden;pointer-events:none;" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
-  <defs>
-    <linearGradient id="cmmGradSmart" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#f43f5e"/>
-      <stop offset="50%" stop-color="#75c6d7"/>
-      <stop offset="100%" stop-color="#38bdf8"/>
-    </linearGradient>
-    <linearGradient id="cmmGradClean" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#00f2fe"/>
-      <stop offset="60%" stop-color="#38bdf8"/>
-      <stop offset="100%" stop-color="#7fc6d5"/>
-    </linearGradient>
-    <linearGradient id="cmmGradProt" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#10b981"/>
-      <stop offset="50%" stop-color="#34d399"/>
-      <stop offset="100%" stop-color="#06b6d4"/>
-    </linearGradient>
-    <linearGradient id="cmmGradPerf" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#fbbf24"/>
-      <stop offset="50%" stop-color="#f97316"/>
-      <stop offset="100%" stop-color="#ef4444"/>
-    </linearGradient>
-    <linearGradient id="cmmGradApps" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#ec4899"/>
-      <stop offset="50%" stop-color="#68bccd"/>
-      <stop offset="100%" stop-color="#7bc8d7"/>
-    </linearGradient>
-    <linearGradient id="cmmGradClutter" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#75c6d7"/>
-      <stop offset="50%" stop-color="#7fc6d5"/>
-      <stop offset="100%" stop-color="#60bed1"/>
-    </linearGradient>
-    <linearGradient id="cmmGradReports" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#06b6d4"/>
-      <stop offset="100%" stop-color="#8b5cf6"/>
-    </linearGradient>
-    <linearGradient id="cmmGradAi" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#9cd8e4"/>
-      <stop offset="50%" stop-color="#38bdf8"/>
-      <stop offset="100%" stop-color="#f472b6"/>
-    </linearGradient>
-    <linearGradient id="cmmGradSettings" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#9badb1"/>
-      <stop offset="100%" stop-color="#cbd5e1"/>
-    </linearGradient>
-    <linearGradient id="cmmGradOpt" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#10b981"/>
-      <stop offset="50%" stop-color="#06b6d4"/>
-      <stop offset="100%" stop-color="#3b82f6"/>
-    </linearGradient>
-    <g id="cmm-ico-smart">
-      <path d="M12 2L14.6 8.4L21 11L14.6 13.6L12 20L9.4 13.6L3 11L9.4 8.4L12 2Z" fill="url(#cmmGradSmart)"/>
-      <circle cx="12" cy="11" r="2.5" fill="#ffffff"/>
-      <circle cx="18" cy="5" r="1.2" fill="#38bdf8"/>
-      <circle cx="6" cy="17" r="1" fill="#f43f5e"/>
-    </g>
-    <g id="cmm-ico-clean">
-      <path d="M15 4l5 5-9.5 9.5a2.5 2.5 0 01-1.77.73H5v-3.73a2.5 2.5 0 01.73-1.77L15 4z" fill="url(#cmmGradClean)"/>
-      <path d="M9 15l2 2" stroke="#ffffff" stroke-width="1.6" stroke-linecap="round"/>
-      <circle cx="19" cy="4" r="1.5" fill="#ffffff"/>
-      <circle cx="7" cy="5" r="1.2" fill="#00f2fe"/>
-      <circle cx="18" cy="14" r="1.2" fill="#38bdf8"/>
-    </g>
-    <g id="cmm-ico-protection">
-      <path d="M12 3l8 3.5v5.5c0 5-3.5 9.5-8 10.5-4.5-1-8-5.5-8-10.5V6.5L12 3z" fill="url(#cmmGradProt)"/>
-      <path d="M9 12l2 2 4-4" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
-    </g>
-    <g id="cmm-ico-performance">
-      <path d="M14.5 9.5L5 19H3v-2l9.5-9.5" fill="url(#cmmGradPerf)"/>
-      <path d="M13 2.5l4.5 4.5c2 2 2 4.5.5 6.5l-2.5 2.5-5-5 2.5-2.5c2-1.5 4.5-1.5 6.5.5" fill="url(#cmmGradPerf)" opacity="0.9"/>
-      <circle cx="14" cy="7" r="1.6" fill="#ffffff"/>
-      <path d="M3 21l3.5-1-2.5-2.5-1 3.5z" fill="#f59e0b"/>
-    </g>
-    <g id="cmm-ico-applications">
-      <rect x="3" y="3" width="7.5" height="7.5" rx="2.5" fill="url(#cmmGradApps)"/>
-      <rect x="13.5" y="3" width="7.5" height="7.5" rx="2.5" fill="url(#cmmGradApps)" opacity="0.85"/>
-      <rect x="3" y="13.5" width="7.5" height="7.5" rx="2.5" fill="url(#cmmGradApps)" opacity="0.85"/>
-      <rect x="13.5" y="13.5" width="7.5" height="7.5" rx="2.5" fill="url(#cmmGradApps)"/>
-      <circle cx="6.75" cy="6.75" r="1.5" fill="#ffffff"/>
-      <circle cx="17.25" cy="17.25" r="1.5" fill="#ffffff"/>
-    </g>
-    <g id="cmm-ico-clutter">
-      <circle cx="12" cy="12" r="9" stroke="url(#cmmGradClutter)" stroke-width="2" fill="none"/>
-      <circle cx="12" cy="12" r="5.5" stroke="rgba(255,255,255,0.4)" stroke-width="1.5" fill="url(#cmmGradClutter)" fill-opacity="0.3"/>
-      <circle cx="12" cy="12" r="2.5" fill="#ffffff"/>
-      <path d="M12 3v3M12 18v3M3 12h3M18 12h3" stroke="rgba(255,255,255,0.5)" stroke-width="1.5" stroke-linecap="round"/>
-    </g>
-    <g id="cmm-ico-reports">
-      <path d="M6 3h8l5 5v13H6V3z" fill="url(#cmmGradReports)"/>
-      <path d="M14 3v5h5" fill="rgba(255,255,255,0.3)"/>
-      <path d="M9 13h6M9 17h4" stroke="#ffffff" stroke-width="1.6" stroke-linecap="round"/>
-    </g>
-    <g id="cmm-ico-ai">
-      <path d="M12 2l2.5 7.5L22 12l-7.5 2.5L12 22l-2.5-7.5L2 12l7.5-2.5L12 2z" fill="url(#cmmGradAi)"/>
-      <circle cx="12" cy="12" r="3" fill="#ffffff"/>
-    </g>
-    <g id="cmm-ico-settings">
-      <path d="M12 15a3 3 0 100-6 3 3 0 000 6z" fill="#ffffff"/>
-      <path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 11-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 11-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 112.83-2.83l.06.06a1.65 1.65 0 001.82.33H9a1.65 1.65 0 001-1.51V3a2 2 0 114 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 112.83 2.83l-.06.06a1.65 1.65 0 00-.33 1.82V9a1.65 1.65 0 001.51 1H21a2 2 0 110 4h-.09a1.65 1.65 0 00-1.51 1z" fill="url(#cmmGradSettings)"/>
-    </g>
-    <g id="cmm-ico-opt">
-      <path d="M13 2L4 14h7l-2 8 9-12h-7l2-8z" fill="url(#cmmGradOpt)"/>
-    </g>
-  </defs>
-</svg>
+<!-- Icons. They take the colour of the text around them. -->
+<svg style="position:absolute;width:0;height:0" aria-hidden="true"><defs>
+<g id="cmm-ico-smart" fill="currentColor"><rect x="2.500" y="3.500" width="19" height="13.500" rx="2.800" opacity=".42"/><path d="M9.500 18.300h5l.600 2.500H8.900z"/><path d="M12 5.300c.700 3.200 1.700 4.200 4.900 4.900-3.200.700-4.200 1.700-4.900 4.900-.700-3.200-1.700-4.200-4.900-4.900 3.200-.700 4.200-1.700 4.900-4.900z"/></g>
+<g id="cmm-ico-clean" fill="currentColor"><path d="M20.700 2.800a2 2 0 0 1 .4 2.700l-4.600 6-2.900-2.300 4.700-6a2 2 0 0 1 2.400-.400z"/><path d="M12.600 9.900l4.300 3.400c-.300 4-2.600 7.300-6.600 8.300-3.100-.300-6-1.700-7.900-3.700 4.400-1.200 7.700-4 10.200-8z" opacity=".5"/></g>
+<g id="cmm-ico-protection" fill="currentColor"><path d="M12 2c2.500 1.800 5 2.500 8.200 2.700v6.800c0 5-3.200 8.400-8.200 10.500-5-2.100-8.200-5.500-8.200-10.500V4.700C7 4.500 9.500 3.800 12 2z" opacity=".42"/><path d="M12 7.200a2.700 2.700 0 0 0-1.400 5l-.700 3.900h4.200l-.700-3.900A2.700 2.700 0 0 0 12 7.200z"/></g>
+<g id="cmm-ico-performance" fill="currentColor"><rect x="4.300" y="4.300" width="15.400" height="15.400" rx="3.800" transform="rotate(45 12 12)" opacity=".42"/><path d="M13.400 5.500L7.700 13h3.500l-.800 5.500 5.900-7.700h-3.600z"/></g>
+<g id="cmm-ico-applications" fill="currentColor"><rect x="3" y="3" width="8.200" height="8.200" rx="2.400"/><rect x="12.800" y="3" width="8.200" height="8.200" rx="2.400" opacity=".5"/><rect x="3" y="12.800" width="8.200" height="8.200" rx="2.400" opacity=".5"/><rect x="12.800" y="12.800" width="8.200" height="8.200" rx="2.400"/></g>
+<g id="cmm-ico-clutter" fill="currentColor"><rect x="8.500" y="2.500" width="12" height="15.500" rx="2.500" opacity=".45"/><path d="M6 6.500h6l4.500 4.500v8a2.500 2.500 0 0 1-2.500 2.500H6A2.500 2.500 0 0 1 3.500 19V9A2.500 2.500 0 0 1 6 6.500z"/></g>
+<g id="cmm-ico-tools" fill="currentColor"><path d="M9.500 3.500h5A2.500 2.500 0 0 1 17 6v1.500h-2V6a.500.500 0 0 0-.500-.500h-5A.500.500 0 0 0 9 6v1.500H7V6a2.500 2.500 0 0 1 2.500-2.500z"/><rect x="2.500" y="7.500" width="19" height="5.500" rx="1.800"/><path d="M3.500 14.500h6V16h5v-1.500h6V18a2.500 2.500 0 0 1-2.500 2.500H6A2.500 2.500 0 0 1 3.500 18z" opacity=".5"/></g>
+<g id="cmm-ico-activity" fill="currentColor"><circle cx="12" cy="12" r="9.500" opacity=".42"/><path d="M12 6.800v5.500l3.600 2.100" fill="none" stroke="currentColor" stroke-width="2.200" stroke-linecap="round" stroke-linejoin="round"/></g>
+<g id="cmm-ico-settings" fill="currentColor"><circle cx="12" cy="12" r="8.500" fill="none" stroke="currentColor" stroke-width="3.400" stroke-dasharray="3.338 3.338" opacity=".5"/><circle cx="12" cy="12" r="5.200" fill="none" stroke="currentColor" stroke-width="3.600"/></g>
+<g id="cmm-ico-manage" fill="currentColor"><path d="M7.300 6.200a8 8 0 1 0 9.400 0" fill="none" stroke="currentColor" stroke-width="2.600" stroke-linecap="round" opacity=".6"/><path d="M12 3v8" stroke="currentColor" stroke-width="2.600" stroke-linecap="round"/></g>
+<g id="cmm-ico-opt" fill="currentColor"><path d="M3.500 6.500h17M3.500 12h17M3.500 17.500h17" stroke="currentColor" stroke-width="2.200" stroke-linecap="round" opacity=".45"/><circle cx="8.500" cy="6.500" r="2.700"/><circle cx="15.500" cy="12" r="2.700"/><circle cx="10" cy="17.500" r="2.700"/></g>
+<g id="cmm-ico-benchmark" fill="currentColor"><rect x="3.500" y="3" width="17" height="18.500" rx="3.500" opacity=".42"/><path d="M8 12.500l2.800 2.800L16.200 9.500" fill="none" stroke="currentColor" stroke-width="2.400" stroke-linecap="round" stroke-linejoin="round"/></g>
+<g id="cmm-ico-home" fill="currentColor"><circle cx="10.500" cy="10.500" r="6.600" fill="currentColor" fill-opacity=".28" stroke="currentColor" stroke-width="2.200"/><path d="M15.600 15.600l5 5" stroke="currentColor" stroke-width="2.800" stroke-linecap="round"/></g>
+<g id="cmm-ico-reports" fill="currentColor"><rect x="3.500" y="12.500" width="4.600" height="8.500" rx="1.600" opacity=".5"/><rect x="9.700" y="8" width="4.600" height="13" rx="1.600" opacity=".75"/><rect x="15.900" y="3" width="4.600" height="18" rx="1.600"/></g>
+<g id="cmm-ico-ai" fill="currentColor"><path d="M10 4.500c1.100 5.300 2.700 6.900 8 8-5.300 1.100-6.900 2.700-8 8-1.100-5.300-2.700-6.900-8-8 5.300-1.100 6.900-2.700 8-8z"/><path d="M18.500 2c.500 2.400 1.200 3.100 3.500 3.500-2.300.500-3 1.200-3.500 3.500-.500-2.300-1.200-3-3.500-3.500 2.300-.400 3-1.100 3.500-3.500z" opacity=".6"/></g>
+</defs></svg>
 
 <div class="wrap">
 
@@ -401,34 +319,26 @@ def _html() -> str:
   </div>
   <nav class="rail-nav" aria-label="Main navigation">
     <span id="railSelection" class="rail-selection" aria-hidden="true"></span>
-    <button type="button" class="rail-item active" data-page="care"><span class="rail-icon"><svg viewBox="0 0 24 24" width="20" height="20"><use href="#cmm-ico-smart"/></svg></span><span>Smart Care</span></button>
-    <button type="button" class="rail-item" data-page="cleanup"><span class="rail-icon"><svg viewBox="0 0 24 24" width="20" height="20"><use href="#cmm-ico-clean"/></svg></span><span>Cleanup</span></button>
-    <button type="button" class="rail-item" data-page="protection"><span class="rail-icon"><svg viewBox="0 0 24 24" width="20" height="20"><use href="#cmm-ico-protection"/></svg></span><span>Protection</span></button>
-    <button type="button" class="rail-item" data-page="performance"><span class="rail-icon"><svg viewBox="0 0 24 24" width="20" height="20"><use href="#cmm-ico-performance"/></svg></span><span>Performance</span></button>
-    <button type="button" class="rail-item" data-page="applications"><span class="rail-icon"><svg viewBox="0 0 24 24" width="20" height="20"><use href="#cmm-ico-applications"/></svg></span><span>Applications</span></button>
-    <button type="button" class="rail-item" data-page="clutter"><span class="rail-icon"><svg viewBox="0 0 24 24" width="20" height="20"><use href="#cmm-ico-clutter"/></svg></span><span>My Clutter</span></button>
-    <span class="rail-label">Tools</span>
-    <button type="button" class="rail-item" data-page="manage"><span class="rail-icon"><svg viewBox="0 0 24 24" width="20" height="20"><use href="#cmm-ico-applications"/></svg></span><span>Apps &amp; Startup</span></button>
-    <button type="button" class="rail-item" data-page="optimizer"><span class="rail-icon"><svg viewBox="0 0 24 24" width="20" height="20"><use href="#cmm-ico-opt"/></svg></span><span>Optimizer</span></button>
-    <button type="button" class="rail-item" data-page="benchmark"><span class="rail-icon"><svg viewBox="0 0 24 24" width="20" height="20"><use href="#cmm-ico-protection"/></svg></span><span>Benchmark</span></button>
-    <button type="button" class="rail-item" data-page="home"><span class="rail-icon"><svg viewBox="0 0 24 24" width="20" height="20"><use href="#cmm-ico-reports"/></svg></span><span>Smart Audit</span></button>
-    <button type="button" class="rail-item" data-page="reports"><span class="rail-icon"><svg viewBox="0 0 24 24" width="20" height="20"><use href="#cmm-ico-reports"/></svg></span><span>Reports</span></button>
-    <button type="button" class="rail-item" data-page="ai"><span class="rail-icon"><svg viewBox="0 0 24 24" width="20" height="20"><use href="#cmm-ico-ai"/></svg></span><span>AI Advisor</span></button>
+    <button type="button" class="rail-item" data-page="care"><span class="rail-icon"></span><span>Smart Care</span></button>
+    <button type="button" class="rail-item" data-page="cleanup"><span class="rail-icon"></span><span>Cleanup</span></button>
+    <button type="button" class="rail-item" data-page="protection"><span class="rail-icon"></span><span>Protection</span></button>
+    <button type="button" class="rail-item" data-page="performance"><span class="rail-icon"></span><span>Performance</span></button>
+    <button type="button" class="rail-item" data-page="applications"><span class="rail-icon"></span><span>Applications</span></button>
+    <button type="button" class="rail-item" data-page="clutter"><span class="rail-icon"></span><span>My Clutter</span></button>
+    <span class="rail-label"></span>
+    <button type="button" class="rail-item" data-page="tools"><span class="rail-icon"></span><span>My Tools</span></button>
+    <button type="button" class="rail-item" data-page="activity"><span class="rail-icon"></span><span>My Activity</span></button>
+    <button type="button" class="rail-item" data-page="settings"><span class="rail-icon"></span><span>Settings</span></button>
   </nav>
-  <div class="badges">
-    <button type="button" class="assistant-card" data-page="ai" title="Open AI Audit Advisor"><span class="assistant-orb" style="background:linear-gradient(135deg,#9cd8e4,#38bdf8)"><svg viewBox="0 0 24 24" width="18" height="18"><use href="#cmm-ico-ai"/></svg></span><span><b>✦ AI Advisor</b><small id="topAiSub">Intelligent system review</small></span><span style="font-size:18px;color:var(--text-dim)">›</span></button>
-    <span class="badge" title="Audits only read. Changes need your confirmation.">● NOTHING CHANGES WITHOUT YOU</span>
-    <button type="button" class="rail-item" data-page="settings"><span class="rail-icon"><svg viewBox="0 0 24 24" width="18" height="18"><use href="#cmm-ico-settings"/></svg></span><span>Scan settings</span></button>
-  </div>
 </header>
 
 <main class="workspace">
 <div class="workspace-head">
   <div>
-    <span class="workspace-kicker">Windows care, made clear</span>
-    <h1 id="pageTitle">Smart Audit</h1>
+    <button type="button" class="care-back" id="toolsBack" onclick="navigatePage('tools')">‹ My Tools</button>
+    <h1 id="pageTitle">Full audit</h1>
   </div>
-  <div class="workspace-actions"><label class="motion-choice" for="motionPreference">Motion<select id="motionPreference" onchange="CareMotion.setPreference(this.value)"><option value="system">System</option><option value="full">Full</option><option value="reduced">Reduced</option></select></label><button class="secondary zoom-control" type="button" aria-label="Zoom out" onclick="setZoom(-.05)">−</button><button class="secondary zoom-readout" id="zoomReadout" type="button" aria-label="Reset zoom" onclick="setZoom(0)">100%</button><button class="secondary zoom-control" type="button" aria-label="Zoom in" onclick="setZoom(.05)">+</button><button type="button" class="secondary" data-page="settings">Scan settings</button></div>
+  <div class="workspace-actions"><label class="motion-choice" for="motionPreference">Motion<select id="motionPreference" onchange="CareMotion.setPreference(this.value)"><option value="system">System</option><option value="full">Full</option><option value="reduced">Reduced</option></select></label><button class="secondary zoom-control" type="button" aria-label="Zoom out" onclick="setZoom(-.05)">−</button><button class="secondary zoom-readout" id="zoomReadout" type="button" aria-label="Reset zoom" onclick="setZoom(0)">100%</button><button class="secondary zoom-control" type="button" aria-label="Zoom in" onclick="setZoom(.05)">+</button></div>
 </div>
 
 <div id="moduleIntro" class="hidden"></div>
@@ -520,7 +430,7 @@ def _html() -> str:
     </div>
     <div id="scanSlot"><button id="scan" type="button"><span class="scan-play">▶</span><span>Scan</span></button></div>
     <button id="cancel" type="button" class="dangerish" disabled>Cancel scan</button>
-    <div class="ai-strip" style="grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;padding:10px 14px;background:rgba(44,131,148,0.12);border:1px solid rgba(44,131,148,0.3);border-radius:12px;margin-top:4px">
+    <div class="ai-strip" style="grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;padding:10px 14px;background:rgba(118,74,87,0.12);border:1px solid rgba(118,74,87,0.3);border-radius:12px;margin-top:4px">
       <label style="display:flex;align-items:center;gap:10px;cursor:pointer;font-size:12px">
         <input type="checkbox" id="autoAiReview" checked>
         <span><b>✦ Auto-Generate AI Audit Review</b> upon scan completion (offline heuristic or configured cloud LLM)</span>
@@ -721,31 +631,28 @@ if(token)history.replaceState(null,'',location.pathname+location.hash);
 let REPORT=null,currentView='overview',previousReport=null,pollFailures=0;
 let currentPage='home';
 
-let iconSerial=0;
 function cmmIcon(name, size=20, extraClass=''){
-  const id='care-icon-'+(++iconSerial);
-  name={cleanup:'clean',quick:'clean',manage:'applications',benchmark:'protection'}[name]||name;
-  const colors={smart:['#ffe6cf','#b7dae1'],quick:['#ffd4bb','#e599aa'],clean:['#ffd4bb','#e599aa'],cleanup:['#ffd4bb','#e599aa'],protection:['#bce8e3','#70aaa7'],performance:['#fff0be','#e5b579'],applications:['#dcf2f6','#9ebdc3'],clutter:['#d8edf1','#9ac1c9'],reports:['#c9e4fc','#94b5bb'],ai:['#dbeef2','#a1c2c9'],settings:['#d9e4e6','#98a9ac'],optimizer:['#bce8e3','#70aaa7'],opt:['#bce8e3','#70aaa7']};
-  const [light,dark]=colors[name]||colors.smart;
-  const shapes={smart:'<path d="M32 12l5.5 14.5L52 32l-14.5 5.5L32 52l-5.5-14.5L12 32l14.5-5.5z"/>',clean:'<path d="M13 30a19 19 0 1030-14L32 32z"/><path d="M34 12v16h17A18 18 0 0034 12z"/>',protection:'<path d="M32 10c7 5 12 6 19 7v16c0 12-9 18-19 22C22 51 13 45 13 33V17c7-1 12-2 19-7z"/><path d="M23 32l7 7 12-15" fill="none" stroke="#fff" stroke-width="3"/>',performance:'<path d="M37 9L16 36h14l-3 20 23-30H35z"/>',applications:'<rect x="12" y="12" width="17" height="17" rx="5"/><rect x="35" y="12" width="17" height="17" rx="5"/><rect x="12" y="35" width="17" height="17" rx="5"/><rect x="35" y="35" width="17" height="17" rx="5"/>',clutter:'<path d="M11 18h17l5 6h21v25a5 5 0 01-5 5H16a5 5 0 01-5-5z"/><path d="M15 13h15l5 6h15" fill="none" stroke-width="4"/>',reports:'<rect x="13" y="33" width="9" height="19" rx="3"/><rect x="28" y="23" width="9" height="29" rx="3"/><rect x="43" y="12" width="9" height="40" rx="3"/>',ai:'<path d="M32 10l7 15 15 7-15 7-7 15-7-15-15-7 15-7z"/><circle cx="32" cy="32" r="5" fill="#fff"/>',settings:'<path d="M27 11h10l2 7 7 4 7-1 5 9-5 5v8l-5 9-7-2-7 4-2 6H22l-2-7-7-4-7 1-5-9 5-5v-8l5-9 7 2 7-4z" transform="translate(4 -4) scale(.9)"/><circle cx="32" cy="32" r="8" fill="#4d585a"/>',optimizer:'<path d="M37 9L16 36h14l-3 20 23-30H35z"/>',opt:'<path d="M37 9L16 36h14l-3 20 23-30H35z"/>'};
-  return `<svg class="cmm-icon ${extraClass}" viewBox="0 0 64 64" width="${size}" height="${size}" aria-hidden="true"><defs><linearGradient id="${id}" x2=".8" y2="1"><stop stop-color="${light}"/><stop offset="1" stop-color="${dark}"/></linearGradient></defs><g fill="url(#${id})" stroke="${light}" stroke-width="1.1" stroke-linejoin="round">${shapes[name]||shapes.smart}</g></svg>`;
+  name={cleanup:'clean',quick:'clean',care:'smart',optimizer:'opt'}[name]||name;
+  return `<svg class="cmm-icon ${extraClass}" viewBox="0 0 24 24" width="${size}" height="${size}" aria-hidden="true"><use href="#cmm-ico-${name}"/></svg>`;
 }
 
 const PAGES={
- home:{title:'Smart Audit',icon:cmmIcon('smart',24),description:'A clear picture of your PC, in one scan.',views:['overview','ai_review','plan','health']},
+ home:{title:'Full audit',icon:cmmIcon('smart',24),description:'A clear picture of your PC, in one scan.',views:['overview','ai_review','plan','health']},
  care:{title:'Smart Care',icon:cmmIcon('smart',24),description:'',views:[]},
+ tools:{title:'My Tools',icon:cmmIcon('tools',24),description:'',views:[]},
+ activity:{title:'My Activity',icon:cmmIcon('activity',24),description:'',views:[]},
  quick:{title:'Quick Clean',icon:cmmIcon('clean',24),description:'Clear temporary files and app caches in seconds. No scan needed.',views:[]},
  manage:{title:'Apps & Startup',icon:cmmIcon('applications',24),description:'Choose what starts with Windows and uninstall what you no longer need.',views:[]},
  cleanup:{title:'Cleanup',icon:cmmIcon('clean',24),description:'Find storage candidates and understand what can be reviewed for cleanup.',views:['cleanup_hub','findings','dirs','files','tooling']},
  protection:{title:'Protection',icon:cmmIcon('protection',24),description:'Inspect publisher signatures, permissions, and persistence evidence.',views:['protection_hub','trust','permissions','startup','services','tasks']},
- benchmark:{title:'Windows Benchmark',icon:cmmIcon('protection',24),description:'Audit and benchmark Windows security posture against CIS, Microsoft SCT, DISA STIG, and Privacy baselines.',views:[]},
- optimizer:{title:'Action Center & Optimizer',icon:cmmIcon('optimizer',24),description:'Dynamic hardware tuning, Windows debloating, safe service management, and 1-click reversible optimization.',views:[]},
+ benchmark:{title:'Benchmark',icon:cmmIcon('protection',24),description:'Compare your Windows security settings with published baselines.',views:[]},
+ optimizer:{title:'Optimizer',icon:cmmIcon('optimizer',24),description:'Windows tweaks for speed and privacy. Each one shows what it changes.',views:[]},
  performance:{title:'Performance',icon:cmmIcon('performance',24),description:'See running processes and what starts with Windows.',views:['performance_hub','processes','startup','services','tasks']},
  applications:{title:'Applications',icon:cmmIcon('applications',24),description:'Explore installed software and the files associated with each application.',views:['applications_hub','apps','ownership']},
  clutter:{title:'My Clutter',icon:cmmIcon('clutter',24),description:'Review exact duplicates, large files, and folders taking up space.',views:['clutter_hub','duplicates','files','dirs']},
  reports:{title:'Reports',icon:cmmIcon('reports',24),description:'Review recommendations, inspect coverage, compare reports, and export your evidence.',views:['plan','ai_review','health','system','compare','notes','overview']},
- ai:{title:'AI Advisor',icon:cmmIcon('ai',24),description:'AI-assisted audit review with intelligent triage, safety warnings, and copyable PowerShell recipes.',views:['ai_review']},
- settings:{title:'Scan settings',icon:cmmIcon('settings',24),description:'Choose a scan root, depth, exclusions, and evidence options.',views:[]}
+ ai:{title:'AI Advisor',icon:cmmIcon('ai',24),description:'A second opinion on your audit, with safety notes.',views:['ai_review']},
+ settings:{title:'Settings',icon:cmmIcon('settings',24),description:'Choose a scan root, depth, exclusions, and evidence options.',views:[]}
 };
 
 function getOptimizerDashboardHtml(){
@@ -789,16 +696,16 @@ function getOptimizerDashboardHtml(){
 
       <div class="optimizer-toolbar-group">
         <button type="button" id="optimizerSimulateBtn" class="secondary" style="font-size:11px;">
-          ✦ Simulate (Dry-Run)
+          Preview changes
         </button>
         <button type="button" id="optimizerApplyBtn" class="primary" style="font-size:11px;font-weight:700;">
-          ⚡ Apply Selected
+          Apply selected
         </button>
         <button type="button" id="optimizerRollbackBtn" class="secondary" style="font-size:11px;">
-          ↺ Rollback History
+          Undo history
         </button>
         <button type="button" id="optimizerExportBtn" class="secondary" style="font-size:11px;">
-          📦 Export Intune ZIP
+          Export for Intune
         </button>
       </div>
     </div>
@@ -831,8 +738,7 @@ function getBenchmarkDashboardHtml(){
   return `<div class="benchmark-container">
   <div class="benchmark-toolbar">
     <div class="benchmark-toolbar-group">
-      <label style="font-size:12px;font-weight:600;color:var(--text-dim)">Benchmark Profile:</label>
-      <select id="benchmarkProfileSelect" class="benchmark-select">
+      <select id="benchmarkProfileSelect" aria-label="Benchmark profile" class="benchmark-select">
         <option value="cis-win11-v3-l1">CIS Windows 11 Workstation v3.0.0 (Level 1)</option>
         <option value="ms-win11-24h2">Microsoft Windows 11 24H2 Baseline (SCT)</option>
         <option value="disa-win11-essentials">DISA Windows 11 STIG (CAT I &amp; II)</option>
@@ -851,7 +757,7 @@ function getBenchmarkDashboardHtml(){
     </div>
 
     <div class="benchmark-toolbar-group">
-      <button type="button" id="benchmarkRunBtn" class="primary" style="padding:8px 18px;font-weight:700">✦ Run Benchmark Audit</button>
+      <button type="button" id="benchmarkRunBtn" class="primary" style="padding:8px 18px;font-weight:700">Run benchmark</button>
 
       <select id="benchmarkExportSelect" class="benchmark-select" onchange="if(this.value){window.BenchmarkUI.exportReport(this.value);this.value='';}">
         <option value="">Export Report...</option>
@@ -934,7 +840,7 @@ function getBenchmarkDashboardHtml(){
       <tbody id="benchmarkFindingsTbody">
         <tr>
           <td colspan="6" style="text-align:center;padding:32px;color:var(--text-dim)">
-            No benchmark audit has been executed yet. Select a profile above and click <strong>Run Benchmark Audit</strong>.
+            No benchmark audit has been executed yet. Select a profile above and click <strong>Run benchmark</strong>.
           </td>
         </tr>
       </tbody>
@@ -961,7 +867,7 @@ function getPreScanHub(name){
 
     return `<div style="margin-top:20px" class="zoom-stage">
       <div class="hub-hero">
-        <div class="hub-orb" style="background:linear-gradient(135deg,#2c8394,#65bbcc)">✦</div>
+        <div class="hub-orb" style="background:linear-gradient(135deg,#764a57,#ae838f)">✦</div>
         <div>
           <h2>AI Audit Advisor</h2>
           <p>Triage Windows telemetry with an intelligent AI systems analyst. Supports local CLI agents (Antigravity/AGS, Codex, Gemini CLI) with zero extra API keys, OpenAI-compatible endpoints, Anthropic Claude, Google Gemini, Ollama (local LLM), and built-in offline heuristics.</p>
@@ -1015,7 +921,7 @@ function getPreScanHub(name){
           </div>
         </div>
 
-        <div id="aiCliBannerPre" style="${isCliPre?'':'display:none'};margin-top:12px;padding:10px 14px;border-radius:8px;background:rgba(44,131,148,0.15);border:1px solid #2c8394;font-size:12px;color:var(--fg)">
+        <div id="aiCliBannerPre" style="${isCliPre?'':'display:none'};margin-top:12px;padding:10px 14px;border-radius:8px;background:rgba(118,74,87,0.15);border:1px solid #764a57;font-size:12px;color:var(--fg)">
           <b>⚡ Zero-API-Key Local Agent Mode:</b> Runs directly through your local CLI agent without requiring an external paid API key or token.
         </div>
 
@@ -1025,13 +931,13 @@ function getPreScanHub(name){
             <span><b>Privacy Guard:</b> Sanitize usernames, hostnames, paths, and secrets before prompting</span>
           </label>
           <div style="display:flex;gap:10px;flex-wrap:wrap">
-            <button type="button" class="secondary" onclick="copySanitizedPrompt(this)">📋 Preview Prompt Format</button>
+            <button type="button" class="secondary" onclick="copySanitizedPrompt(this)">Preview Prompt Format</button>
             <label class="button secondary" style="cursor:pointer;margin:0;padding:6px 12px;border-radius:8px;font-size:13px;display:inline-flex;align-items:center">
-              📂 Load Saved Report (.json)
+              Load Saved Report (.json)
               <input type="file" accept=".json,application/json" style="display:none" onchange="handleReportImport(event)">
             </label>
-            <button type="button" class="primary" style="background:linear-gradient(135deg,#2c8394,#65bbcc);border:none" onclick="startAuditWithAI()">
-              ✦ Start Full Audit with AI Review
+            <button type="button" class="primary" onclick="startAuditWithAI()">
+              Start a full audit with AI review
             </button>
           </div>
         </div>
@@ -1064,34 +970,52 @@ function setZoom(delta){
   document.body.style.setProperty('--ui-zoom',String(uiZoom));
   $('#zoomReadout').textContent=Math.round(uiZoom*100)+'%';
 }
-function navigatePage(name,updateHistory=true){
+// Pages that belong to My Tools, and the order of the side bar.
+const TOOLS={manage:['Apps & Startup','Uninstall apps and choose what starts with Windows','#f58a1c'],optimizer:['Optimizer','Windows tweaks you can undo','#33b04c'],benchmark:['Benchmark','Compare your security settings with known baselines','#f2404e'],home:['Full audit','A read-only look at everything on a drive','#e23a8b'],reports:['Reports','Findings, comparisons and exports from your audits','#16b7a0'],ai:['AI Advisor','A second opinion on your audit','#d9992e']};
+const RAIL_ORDER=['care','cleanup','protection','performance','applications','clutter','tools','activity','settings'];
+const railPage=name=>TOOLS[name]||name==='quick'?'tools':name;
+// After a full audit a section can show that audit instead; the side bar always opens the section itself.
+let careView=true;
+function navigatePage(name,updateHistory=true,care=false){
   const sequence=++navigationSequence;
   if(pageTransition)pageTransition.skipTransition();
   CareMotion.cancel();
-  document.body.dataset.motionDirection=name==='home'?'back':'forward';
-  const update=()=>{if(sequence!==navigationSequence)return;applyPage(name,updateHistory);CareMotion.marker();};
-  if(!CareMotion.reduced()){
-    pageTransition=REPORT||!document.startViewTransition?CareMotion.stage(update,document.body.dataset.motionDirection):document.startViewTransition(update);
-    pageTransition.ready.catch(()=>{});
+  const from=RAIL_ORDER.indexOf(railPage(currentPage)),to=RAIL_ORDER.indexOf(railPage(name));
+  const kind=to>from?'down':to<from?'up':TOOLS[currentPage]&&!TOOLS[name]?'back':'zoom';
+  document.body.dataset.motionDirection=kind==='back'||kind==='up'?'back':'forward';
+  const update=()=>{if(sequence!==navigationSequence)return;applyPage(name,updateHistory,care);CareMotion.marker();};
+  // A loaded audit makes the page heavy, so it uses the lighter fade.
+  if(REPORT&&!CareMotion.reduced()){
+    pageTransition=CareMotion.stage(update,document.body.dataset.motionDirection);
     pageTransition.finished.then(()=>{if(sequence===navigationSequence&&currentPage===name)CareMotion.reveal();},()=>{});
-  }else {update();CareMotion.reveal();}
+  }else pageTransition=CareMotion.change(kind,update);
+}
+function toolsHtml(){
+  return `<section class="tools-page"><h2 tabindex="-1">My Tools</h2><p>For when you want to look closer.</p><div class="tools-grid">${Object.entries(TOOLS).map(([page,[title,text,colour]],i)=>`<button type="button" class="tool-card" style="--c:${colour};--i:${i}" onclick="navigatePage('${page}')"><i>${cmmIcon(page,26)}</i><b>${title}</b><small>${text}</small></button>`).join('')}</div></section>`;
+}
+async function loadActivity(){
+  const host=$('#activityList');
+  try{
+    const found=await rsApi('/api/history');
+    $('#activityTotal').textContent=found.freed_bytes?`${bytes(found.freed_bytes)} freed in total.`:found.entries.length?'No space freed yet. That happens when you empty the Recycle Bin.':'Nothing has been cleaned or changed yet.';
+    host.hidden=!found.entries.length;
+    host.innerHTML=found.entries.map(e=>`<div><b>${esc(e.title)}</b><small>${esc(new Date(e.time*1000).toLocaleString())}</small><span>${e.freed_bytes?`${bytes(e.freed_bytes)} freed`:e.moved_bytes?`${bytes(e.moved_bytes)} moved`:''}</span></div>`).join('');
+  }catch(error){$('#activityTotal').textContent=error.message;}
 }
 // What each section offers before anything is scanned: headline, text, then icon, title and detail.
 const LANDINGS={
- cleanup:['Clear out what your PC no longer needs','Temporary files, caches and logs build up quietly. See what is there and choose what goes.',[['clean','System junk','Temporary files, crash reports and old logs'],['applications','Browser and app caches','Sign-ins, bookmarks and history stay'],['reports','Always recoverable','Everything goes to the Recycle Bin first']]],
- protection:['Check who can see, hear and find you','A quick look at Microsoft Defender, app permissions and the traces your browsers keep.',[['protection','Microsoft Defender','Status, quick scan and definitions'],['settings','App permissions','Camera, microphone and location'],['clean','Browsing traces','History, cookies and recent files']]],
- performance:['Give your PC some breathing room','Decide what starts with Windows and run small fixes when something feels slow.',[['performance','Startup apps','Choose what opens when you sign in'],['opt','Quick fixes','Memory, DNS, Explorer and search'],['protection','Nothing hidden','Every fix says what it does first']]],
- applications:['Keep your apps current','Find apps with newer versions, and remove the ones you have stopped using.',[['applications','App updates','Checked with Windows Package Manager'],['clean','Uninstall','Including the folders apps leave behind'],['performance','Startup','Switch apps off without removing them']]],
- clutter:['Find the files you forgot about','Large files, old downloads and exact copies, with one copy always kept.',[['clutter','Large and old files','Over 100 MB, or untouched for a year'],['applications','Old downloads','Installers and archives you have used'],['reports','Duplicates','Matched by content, not by name']]],
+ cleanup:['Cleanup','Clear out temporary files, caches and old logs.',[['clean','System junk','Temporary files, crash reports and logs'],['applications','Browser and app caches','Sign-ins, bookmarks and history stay'],['activity','Easy to undo','Everything goes to the Recycle Bin first']]],
+ protection:['Protection','See what guards this PC, and who can see or hear you.',[['protection','Microsoft Defender','Status, quick scan and definitions'],['settings','App permissions','Camera, microphone and location'],['clean','Browsing traces','History, cookies and recent files']]],
+ performance:['Performance','Give your PC some breathing room.',[['manage','Startup apps','Choose what opens when you sign in'],['performance','Quick fixes','Memory, DNS, Explorer and search'],['opt','Windows tweaks','Trim background features']]],
+ applications:['Applications','Keep the apps you use current, and remove the rest.',[['applications','App updates','Checked with Windows Package Manager'],['clean','Uninstaller','Including the folders apps leave behind'],['manage','Startup','Switch apps off without removing them']]],
+ clutter:['My Clutter','Find the files you forgot about.',[['clutter','Large and old files','Over 100 MB, or untouched for a year'],['reports','Old downloads','Installers and archives you have used'],['applications','Duplicates','Exact copies, with one always kept']]],
 };
 function landingHtml(art,title,text,points,foot){
-  const icon=id=>`<svg viewBox="0 0 24 24" aria-hidden="true"><use href="#cmm-ico-${id}"/></svg>`;
-  return `<section class="landing"><div class="landing-main"><div class="landing-art" data-parallax aria-hidden="true"><div class="parallax-object">${careArtwork(art)}</div></div><div class="landing-copy"><h2>${title}</h2><p>${text}</p><ul class="landing-points">${points.map(([i,b,s])=>`<li>${icon(i)}<span><b>${b}</b><small>${s}</small></span></li>`).join('')}</ul></div></div><div class="landing-foot">${foot}</div></section>`;
+  return `<section class="landing"><div class="landing-main"><div class="landing-art" data-parallax aria-hidden="true"><div class="parallax-object">${careArtwork(art)}</div></div><div class="landing-copy"><h2 tabindex="-1">${title}</h2><p>${text}</p><ul class="landing-points">${points.map(([i,b,s])=>`<li><i>${cmmIcon(i,20)}</i><span><b>${b}</b><small>${s}</small></span></li>`).join('')}</ul></div></div><div class="landing-foot">${foot}</div></section>`;
 }
-function moduleWelcome(name){
-  if(LANDINGS[name])return landingHtml(name,...LANDINGS[name],`<button type="button" class="sc-round" onclick="SmartCare.start('${name}')">Scan</button><button type="button" class="sc-link" onclick="CareFlow.setup('${name}')">Full drive audit</button>`);
-  const p=PAGES[name];
-  return `<section class="module-welcome"><div class="module-art" data-parallax><div class="parallax-object">${careArtwork(name)}</div></div><div class="module-welcome-copy"><h2>${esc(p.title)}</h2><p>${esc(p.description)}</p><p class="small">Reports come from a full audit, which only reads.</p><button onclick="navigatePage('home')">Go to Smart Audit</button>${name==='reports'?'<label class="import-button">Import report JSON<input aria-label="Import report JSON" type="file" accept=".json,application/json" onchange="handleReportImport(event)"></label>':''}</div></section>`;
+// Reports has nothing to show before the first full audit.
+function moduleWelcome(){
+  return landingHtml('smart','Reports','Nothing here yet. Run a full audit, or open one you saved.',[['home','Findings','What takes up space, and why it is there'],['reports','Comparisons','See what changed between two audits'],['activity','Exports','Keep a copy, or share it']],`<label class="pill import-button">Open a saved report<input aria-label="Import report JSON" type="file" accept=".json,application/json" onchange="handleReportImport(event)"></label><button type="button" class="pill main" onclick="navigatePage('home')">Start a full audit</button>`);
 }
 function renderCareResults(){
   if(!REPORT)return;
@@ -1100,13 +1024,16 @@ function renderCareResults(){
   const cards=[['cleanup','clean','Storage',bytes(rs.path_candidates_nonoverlap_bytes||0),'Path candidates · review required'],['protection','protection','Protection',collectedCount(REPORT.binary_trust||[],'records'),'Signature inventory · check audit coverage'],['performance','performance','Performance',collectedCount(REPORT.processes||[],'processes'),'Process inventory · may be limited by profile'],['applications','applications','Applications',(REPORT.applications||[]).length+' apps','Installed application inventory'],['clutter','clutter','My Clutter',(REPORT.duplicates||[]).length+' groups','Duplicate potential · separate estimate']];
   $('#careResults').innerHTML=`<div class="results-heading"><span class="smart-eyebrow">Your audit is ready</span><h2>A clearer picture of your PC.</h2><p>Explore your findings. You decide what happens next.</p></div><div class="results-grid">${cards.map(([page,icon,title,value,note])=>`<button class="result-card" data-parallax onclick="CareFlow.openModule('${page}',true)"><span class="result-art">${careArtwork(page)}</span><span class="result-title">${title}</span><b>${esc(value)}</b><small>${note}</small><span class="result-review">Review →</span></button>`).join('')}</div><div class="evidence-footer"><span>Evidence coverage: ${h.coverage_score===undefined?'not recorded':esc(h.coverage_score)+'/100'} · evidence quality, not PC health</span><button class="secondary" onclick="navigatePage('reports')">View audit evidence →</button></div><div class="results-footer"><span class="small">Read-only audit · no changes made</span><button onclick="CareFlow.setup('home')">Start another audit</button></div>`;
 }
-function applyPage(name,updateHistory=true){
+function applyPage(name,updateHistory=true,care=false){
   if(!PAGES[name])name='home';
+  careView=name==='care'||!!LANDINGS[name]&&(!REPORT||care||careView&&name===currentPage);
   currentPage=name;
-  const page=PAGES[name];
+  const page=PAGES[name],views=careView?[]:page.views;
+  document.body.dataset.rail=railPage(name)!==name||REPORT&&page.views.length?'mini':'wide';
   document.body.dataset.page=name;
   $('#pageTitle').textContent=page.title;
-  $$('button[data-page]').forEach(el=>{el.classList.toggle('active',el.dataset.page===name);if(el.classList.contains('rail-item')){if(el.dataset.page===name)el.setAttribute('aria-current','page');else el.removeAttribute('aria-current');}});
+  $('#toolsBack').classList.toggle('hidden',railPage(name)===name);
+  $$('button[data-page]').forEach(el=>{el.classList.toggle('active',el.dataset.page===railPage(name));if(el.classList.contains('rail-item')){if(el.dataset.page===railPage(name))el.setAttribute('aria-current','page');else el.removeAttribute('aria-current');}});
   $('#scanComposer').classList.toggle('hidden',name==='home'?(scanRunning||!!REPORT):name!=='settings');
   $('#liveMonitor').classList.toggle('hidden',name!=='home'||!scanRunning);
   $('#careResults').classList.toggle('hidden',name!=='home'||!REPORT||scanRunning);
@@ -1114,14 +1041,15 @@ function applyPage(name,updateHistory=true){
   $('#scopeSummary').textContent=$('#root').value+' · '+$('#profile').value+' audit';
   const intro=$('#moduleIntro');
   intro.classList.toggle('hidden',name==='home'||name==='settings');
-  intro.innerHTML=name==='care'?SmartCare.html():`<section class="module-banner"><span class="module-symbol">${careArtwork({benchmark:'protection',optimizer:'performance',quick:'cleanup',manage:'applications'}[name]||name)}</span><div><h2>${page.title}</h2><p>${page.description}</p></div>${['quick','manage','optimizer','benchmark'].includes(name)?'':`<button type="button" class="secondary" onclick="navigatePage('settings')">Configure scan</button>`}</section>${name==='quick'?QuickClean.html():name==='manage'?AppsStartup.html():name==='benchmark'?getBenchmarkDashboardHtml():(name==='optimizer'?getOptimizerDashboardHtml():(!REPORT?(name==='ai'?getPreScanHub(name):moduleWelcome(name)):''))}`;
-  $('#summary').classList.toggle('hidden',!REPORT||name==='settings'||name==='home'||name==='benchmark'||name==='optimizer'||name==='quick'||name==='manage'||name==='care');
-  $$('.tab').forEach(el=>el.classList.toggle('hidden',!page.views.includes(el.dataset.view)));
-  const guided=CareFlow.enterPage(name);
-  if(REPORT&&page.views.length&&name!=='home'&&!guided)switchTab(page.views[0],false);
+  intro.innerHTML=careView?SmartCare.html():name==='tools'?toolsHtml():name==='activity'?'<section class="tools-page"><h2 tabindex="-1">My Activity</h2><p id="activityTotal" role="status">Loading…</p><div id="activityList" class="activity-list" hidden></div></section>':`<section class="module-banner">${TOOLS[name]?'<button type="button" class="care-back" onclick="navigatePage(\'tools\')">‹ My Tools</button>':''}<span class="module-symbol">${careArtwork({benchmark:'protection',optimizer:'performance',quick:'cleanup',manage:'applications'}[name]||name)}</span><div><h2>${page.title}</h2><p>${page.description}</p></div>${['quick','manage','optimizer','benchmark'].includes(name)?'':`<button type="button" class="secondary" onclick="navigatePage('settings')">Configure scan</button>`}</section>${name==='quick'?QuickClean.html():name==='manage'?AppsStartup.html():name==='benchmark'?getBenchmarkDashboardHtml():(name==='optimizer'?getOptimizerDashboardHtml():(!REPORT?(name==='ai'?getPreScanHub(name):moduleWelcome(name)):''))}`;
+  $('#summary').classList.toggle('hidden',!REPORT||name==='settings'||name==='home'||name==='benchmark'||name==='optimizer'||name==='quick'||name==='manage'||name==='tools'||name==='activity'||careView);
+  $$('.tab').forEach(el=>el.classList.toggle('hidden',!views.includes(el.dataset.view)));
+  const guided=CareFlow.enterPage(careView?'care':name);
+  if(REPORT&&views.length&&name!=='home'&&!guided)switchTab(page.views[0],false);
   if(name==='settings')$('.advanced').open=true;
   else if(name==='home')$('.advanced').open=false;
-  if(name==='care') SmartCare.init();
+  if(careView) SmartCare.init();
+  if(name==='activity') loadActivity();
   if(name==='quick') QuickClean.init();
   if(name==='manage') AppsStartup.init();
   if(name==='benchmark') setTimeout(() => { if (window.BenchmarkUI) window.BenchmarkUI.init(); }, 30);
@@ -1452,7 +1380,7 @@ function actionPlan(){
 
 function treemap(rows){
   let total=rows.reduce((n,x)=>n+(Number(x.size_bytes)||0),0)||1;
-  return `<div class="chart"><h3>Retained folder treemap</h3><div style="display:flex;flex-wrap:wrap;gap:4px;min-height:260px;align-content:stretch">${rows.map((x,i)=>{let weight=Math.max(7,(Number(x.size_bytes)||0)/total*100);return `<div title="${esc(x.path)} — ${bytes(x.size_bytes)}" style="flex:${weight} 1 ${Math.max(90,weight*8)}px;min-height:${70+(i%3)*18}px;border:1px solid var(--border);border-radius:8px;padding:8px;background:linear-gradient(135deg,rgba(127,198,213,.18),rgba(56,189,248,.10));overflow:hidden"><b>${bytes(x.size_bytes)}</b><div class="path">${esc(x.path)}</div></div>`}).join('')}</div><div class="small" style="margin-top:8px">Area is proportional only within the retained top-folder set, not the entire filesystem.</div></div>`;
+  return `<div class="chart"><h3>Retained folder treemap</h3><div style="display:flex;flex-wrap:wrap;gap:4px;min-height:260px;align-content:stretch">${rows.map((x,i)=>{let weight=Math.max(7,(Number(x.size_bytes)||0)/total*100);return `<div title="${esc(x.path)} — ${bytes(x.size_bytes)}" style="flex:${weight} 1 ${Math.max(90,weight*8)}px;min-height:${70+(i%3)*18}px;border:1px solid var(--border);border-radius:8px;padding:8px;background:linear-gradient(135deg,rgba(188,152,162,.18),rgba(192,112,135,.10));overflow:hidden"><b>${bytes(x.size_bytes)}</b><div class="path">${esc(x.path)}</div></div>`}).join('')}</div><div class="small" style="margin-top:8px">Area is proportional only within the retained top-folder set, not the entire filesystem.</div></div>`;
 }
 
 function overview(){
@@ -1511,14 +1439,14 @@ function overview(){
   let pkgStoresData=(pkgStoresColl&&pkgStoresColl.ok&&pkgStoresColl.data)||{};
 
   let aiBanner = `
-    <div class="panel ai-overview-banner" style="margin-top:16px;padding:18px 22px;border-left:4px solid #2c8394;background:linear-gradient(135deg,rgba(44,131,148,0.12),rgba(101,187,204,0.08));display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:16px;border-radius:18px">
+    <div class="panel ai-overview-banner" style="margin-top:16px;padding:18px 22px;border-left:4px solid #764a57;background:linear-gradient(135deg,rgba(118,74,87,0.12),rgba(174,131,143,0.08));display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:16px;border-radius:18px">
       <div style="display:flex;align-items:center;gap:16px">
-        <div style="width:46px;height:46px;border-radius:14px;background:linear-gradient(135deg,#2c8394,#65bbcc);display:flex;align-items:center;justify-content:center;color:#fff;font-size:22px;flex-shrink:0;box-shadow:0 6px 18px rgba(44,131,148,0.35)">✦</div>
+        <div style="width:46px;height:46px;border-radius:14px;background:linear-gradient(135deg,#764a57,#ae838f);display:flex;align-items:center;justify-content:center;color:#fff;font-size:22px;flex-shrink:0;box-shadow:0 6px 18px rgba(118,74,87,0.35)">✦</div>
         <div>
           <div style="font-weight:750;font-size:16px;display:flex;align-items:center;gap:10px;flex-wrap:wrap">
             <span>AI Audit Advisor</span>
             ${AI_RESULT ? `
-              <span class="badge" style="background:${AI_RESULT.overall_score>=80?'#06d6a0':(AI_RESULT.overall_score>=60?'#ffd166':'#ef476f')};color:#000;font-weight:800;font-size:12px;padding:3px 10px;border-radius:12px">
+              <span class="badge" style="background:${AI_RESULT.overall_score>=80?'#8fe0a8':(AI_RESULT.overall_score>=60?'#ffd166':'#ef476f')};color:#000;font-weight:800;font-size:12px;padding:3px 10px;border-radius:12px">
                 System Wellness: ${AI_RESULT.overall_score}/100
               </span>
             ` : `
@@ -1536,9 +1464,9 @@ function overview(){
       </div>
       <div style="display:flex;gap:10px;flex-wrap:wrap">
         ${AI_RESULT ? `
-          <button type="button" class="primary" style="background:linear-gradient(135deg,#2c8394,#65bbcc);border:none;padding:10px 18px;border-radius:12px;font-weight:700" onclick="navigatePage('ai')">✦ View Full AI Review</button>
+          <button type="button" class="primary" style="border:none;padding:10px 18px;border-radius:12px;font-weight:700" onclick="navigatePage('ai')">✦ View Full AI Review</button>
         ` : `
-          <button type="button" class="primary" style="background:linear-gradient(135deg,#2c8394,#65bbcc);border:none;padding:10px 18px;border-radius:12px;font-weight:700" onclick="runAIReview()" ${AI_RUNNING?'disabled':''}>
+          <button type="button" class="primary" style="border:none;padding:10px 18px;border-radius:12px;font-weight:700" onclick="runAIReview()" ${AI_RUNNING?'disabled':''}>
             ${AI_RUNNING ? '⏳ Analyzing Telemetry...' : '✦ Run AI Analysis Now'}
           </button>
           <button type="button" class="secondary" style="padding:10px 14px;border-radius:12px" onclick="navigatePage('ai')">⚙ Configure Engine</button>
@@ -1595,7 +1523,7 @@ function overview(){
           <div class="pillar-icon"><svg viewBox="0 0 24 24" width="26" height="26"><use href="#cmm-ico-ai"/></svg></div>
         </div>
         <div class="pillar-sub">AI triage, system wellness score &amp; PowerShell recipes</div>
-        <div class="pillar-metric" style="color:#9cd8e4">${aiMetric}</div>
+        <div class="pillar-metric" style="color:#cfb1b9">${aiMetric}</div>
       </div>
     </div>
   `;
@@ -2007,7 +1935,7 @@ function cleanupHub(){
 
   return `
     <div class="hub-hero">
-      <div class="hub-orb" style="background:linear-gradient(135deg,#00f2fe,#4facfe)"><svg viewBox="0 0 24 24" width="34" height="34"><use href="#cmm-ico-clean"/></svg></div>
+      <div class="hub-orb" style="background:linear-gradient(135deg,#b44a68,#cb8297)"><svg viewBox="0 0 24 24" width="34" height="34"><use href="#cmm-ico-clean"/></svg></div>
       <div>
         <h2>Cleanup Intelligence</h2>
         <p>Comprehensive audit of disposable system caches, developer artifacts, browser caches, and orphaned application leftovers. Strictly read-only with copyable PowerShell commands.</p>
@@ -2154,7 +2082,7 @@ function protectionHub(){
 
   return `
     <div class="hub-hero">
-      <div class="hub-orb" style="background:linear-gradient(135deg,#10b981,#06b6d4)"><svg viewBox="0 0 24 24" width="34" height="34"><use href="#cmm-ico-protection"/></svg></div>
+      <div class="hub-orb" style="background:linear-gradient(135deg,#884155,#98425a)"><svg viewBox="0 0 24 24" width="34" height="34"><use href="#cmm-ico-protection"/></svg></div>
       <div>
         <h2>Security &amp; Privacy Protection</h2>
         <p>Windows security posture audit: Microsoft Defender real-time protection, signature currency, hardware privacy permissions (ConsentStore), browser footprints, and Authenticode binary trust.</p>
@@ -2613,7 +2541,7 @@ function applicationsHub(){
 
   return `
     <div class="hub-hero">
-      <div class="hub-orb" style="background:linear-gradient(135deg,#ec4899,#7bc8d7)"><svg viewBox="0 0 24 24" width="34" height="34"><use href="#cmm-ico-applications"/></svg></div>
+      <div class="hub-orb" style="background:linear-gradient(135deg,#ec4899,#bc96a1)"><svg viewBox="0 0 24 24" width="34" height="34"><use href="#cmm-ico-applications"/></svg></div>
       <div>
         <h2>Applications &amp; Leftovers Manager</h2>
         <p>Inspect installed software footprints, discover residual AppData folders left behind by uninstalled applications (Bulk Crap Uninstaller heuristics), and review silent uninstall recipes.</p>
@@ -2743,7 +2671,7 @@ function clutterHub(){
 
   return `
     <div class="hub-hero">
-      <div class="hub-orb" style="background:linear-gradient(135deg,#75c6d7,#60bed1)"><svg viewBox="0 0 24 24" width="34" height="34"><use href="#cmm-ico-clutter"/></svg></div>
+      <div class="hub-orb" style="background:linear-gradient(135deg,#bb919d,#b0818e)"><svg viewBox="0 0 24 24" width="34" height="34"><use href="#cmm-ico-clutter"/></svg></div>
       <div>
         <h2>My Clutter &amp; Space Lens</h2>
         <p>Interactive visual disk hierarchy (Space Lens), exact duplicate byte analysis, and large &amp; forgotten file inspector to quickly pinpoint and eliminate disk bloat.</p>
@@ -3076,7 +3004,7 @@ function aiReviewView(){
 
   let html = `
     <div class="hub-hero">
-      <div class="hub-orb" style="background:linear-gradient(135deg,#2c8394,#65bbcc)">✦</div>
+      <div class="hub-orb" style="background:linear-gradient(135deg,#764a57,#ae838f)">✦</div>
       <div>
         <h2>ReconSpace AI Audit Advisor</h2>
         <p>AI-powered Windows architecture &amp; security review. Triages telemetry, flags developer tooling invariants, detects bloat patterns, and provides verified PowerShell recipes.</p>
@@ -3129,7 +3057,7 @@ function aiReviewView(){
         </div>
       </div>
 
-      <div id="aiCliBanner" style="${isCli?'':'display:none'};margin-top:12px;padding:10px 14px;border-radius:8px;background:rgba(44,131,148,0.15);border:1px solid #2c8394;font-size:12px;color:var(--fg)">
+      <div id="aiCliBanner" style="${isCli?'':'display:none'};margin-top:12px;padding:10px 14px;border-radius:8px;background:rgba(118,74,87,0.15);border:1px solid #764a57;font-size:12px;color:var(--fg)">
         <b>⚡ Zero-API-Key Local Agent Mode:</b> Runs directly through your local CLI agent without requiring an external paid API key or token.
       </div>
 
@@ -3139,8 +3067,8 @@ function aiReviewView(){
           <span><b>Privacy Guard:</b> Sanitize usernames, hostnames, paths, and secrets before prompting</span>
         </label>
         <div style="display:flex;gap:10px;flex-wrap:wrap">
-          <button type="button" class="secondary" onclick="copySanitizedPrompt(this)">📋 Copy Sanitized Prompt for Web Chat</button>
-          <button type="button" id="btnRunAI" class="primary" style="background:linear-gradient(135deg,#2c8394,#65bbcc);border:none" onclick="runAIReview()" ${AI_RUNNING?'disabled':''}>
+          <button type="button" class="secondary" onclick="copySanitizedPrompt(this)">Copy Sanitized Prompt for Web Chat</button>
+          <button type="button" id="btnRunAI" class="primary" style="border:none" onclick="runAIReview()" ${AI_RUNNING?'disabled':''}>
             ${AI_RUNNING ? '⏳ Analyzing Telemetry...' : '✦ Run AI Audit Review'}
           </button>
         </div>
@@ -3193,7 +3121,7 @@ function aiReviewView(){
       </div>
       <div style="flex:1;min-width:260px">
         <div style="display:flex;align-items:center;gap:10px;margin-bottom:6px">
-          <span class="badge" style="background:#203a43;color:#2af598">Engine: ${esc(res.provider)} (${esc(res.model)})</span>
+          <span class="badge" style="background:#372c2f;color:#ba657d">Engine: ${esc(res.provider)} (${esc(res.model)})</span>
           <span class="badge safe">Est. Reclaim: ${bytes(res.total_potential_reclaim_bytes||0)}</span>
           ${res.sanitization_summary&&res.sanitization_summary.redacted ? '<span class="badge">🛡️ Redacted PII</span>' : ''}
         </div>
@@ -3207,11 +3135,11 @@ function aiReviewView(){
 
     <!-- Category Filter Tabs -->
     <div style="display:flex;gap:8px;margin-top:20px;flex-wrap:wrap">
-      <button type="button" class="secondary ${AI_CATEGORY_FILTER==='all'?'active':''}" style="${AI_CATEGORY_FILTER==='all'?'background:var(--primary);color:#fff;':''}" onclick="setAICategoryFilter('all')">All Recommendations (${all.length})</button>
-      <button type="button" class="secondary ${AI_CATEGORY_FILTER==='critical'?'active':''}" style="${AI_CATEGORY_FILTER==='critical'?'background:#ef476f;color:#fff;':''}" onclick="setAICategoryFilter('critical')">🚨 Critical Actions (${crit.length})</button>
-      <button type="button" class="secondary ${AI_CATEGORY_FILTER==='quick_wins'?'active':''}" style="${AI_CATEGORY_FILTER==='quick_wins'?'background:#06d6a0;color:#000;':''}" onclick="setAICategoryFilter('quick_wins')">⚡ Quick Wins (${quick.length})</button>
-      <button type="button" class="secondary ${AI_CATEGORY_FILTER==='safety'?'active':''}" style="${AI_CATEGORY_FILTER==='safety'?'background:#118ab2;color:#fff;':''}" onclick="setAICategoryFilter('safety')">🛡️ Safety Warnings (${warns.length})</button>
-      <button type="button" class="secondary ${AI_CATEGORY_FILTER==='explainers'?'active':''}" style="${AI_CATEGORY_FILTER==='explainers'?'background:#2c8394;color:#fff;':''}" onclick="setAICategoryFilter('explainers')">📚 Explainers (${expls.length})</button>
+      <button type="button" class="secondary ${AI_CATEGORY_FILTER==='all'?'active':''}" style="${AI_CATEGORY_FILTER==='all'?'background:#fff;color:#2b1019;':''}" onclick="setAICategoryFilter('all')">All Recommendations (${all.length})</button>
+      <button type="button" class="secondary ${AI_CATEGORY_FILTER==='critical'?'active':''}" style="${AI_CATEGORY_FILTER==='critical'?'background:#ef476f;color:#fff;':''}" onclick="setAICategoryFilter('critical')">Critical Actions (${crit.length})</button>
+      <button type="button" class="secondary ${AI_CATEGORY_FILTER==='quick_wins'?'active':''}" style="${AI_CATEGORY_FILTER==='quick_wins'?'background:#2f9e5f;color:#fff;':''}" onclick="setAICategoryFilter('quick_wins')">Quick Wins (${quick.length})</button>
+      <button type="button" class="secondary ${AI_CATEGORY_FILTER==='safety'?'active':''}" style="${AI_CATEGORY_FILTER==='safety'?'background:#834053;color:#fff;':''}" onclick="setAICategoryFilter('safety')">Safety Warnings (${warns.length})</button>
+      <button type="button" class="secondary ${AI_CATEGORY_FILTER==='explainers'?'active':''}" style="${AI_CATEGORY_FILTER==='explainers'?'background:#764a57;color:#fff;':''}" onclick="setAICategoryFilter('explainers')">Explainers (${expls.length})</button>
     </div>
 
     <!-- Cards List -->
@@ -3220,10 +3148,10 @@ function aiReviewView(){
         let catBadge = r.category === 'critical_action'
           ? '<span style="background:#ef476f;color:#fff;padding:2px 8px;border-radius:4px;font-size:10px;font-weight:750">CRITICAL</span>'
           : (r.category === 'quick_win'
-            ? '<span style="background:#06d6a0;color:#000;padding:2px 8px;border-radius:4px;font-size:10px;font-weight:750">QUICK WIN</span>'
+            ? '<span style="background:#2f9e5f;color:#fff;padding:2px 8px;border-radius:4px;font-size:10px;font-weight:750">QUICK WIN</span>'
             : (r.category === 'safety_warning'
-              ? '<span style="background:#118ab2;color:#fff;padding:2px 8px;border-radius:4px;font-size:10px;font-weight:750">SAFETY WARNING</span>'
-              : '<span style="background:#2c8394;color:#fff;padding:2px 8px;border-radius:4px;font-size:10px;font-weight:750">EXPLAINER</span>'));
+              ? '<span style="background:#834053;color:#fff;padding:2px 8px;border-radius:4px;font-size:10px;font-weight:750">SAFETY WARNING</span>'
+              : '<span style="background:#764a57;color:#fff;padding:2px 8px;border-radius:4px;font-size:10px;font-weight:750">EXPLAINER</span>'));
 
         let safetyBadge = r.safety_rating === 'do_not_touch'
           ? '<span class="review" style="font-size:11px">DO NOT TOUCH</span>'
@@ -3232,7 +3160,7 @@ function aiReviewView(){
             : '<span class="safe" style="font-size:11px">HIGH SAFETY</span>');
 
         return `
-          <div class="panel" style="padding:16px 20px;border-left:4px solid ${r.category==='critical_action'?'#ef476f':(r.category==='quick_win'?'#06d6a0':(r.category==='safety_warning'?'#118ab2':'#2c8394'))}">
+          <div class="panel" style="padding:16px 20px;border-left:4px solid ${r.category==='critical_action'?'#ef476f':(r.category==='quick_win'?'#9a425b':(r.category==='safety_warning'?'#834053':'#764a57'))}">
             <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap">
               <div>
                 <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px">
@@ -3623,8 +3551,8 @@ function initTabs(){
   });
 }
 
-$$('button[data-page]').forEach(button=>button.addEventListener('click',()=>navigatePage(button.dataset.page)));
-$$('.rail-item').forEach(button=>{const icon=button.querySelector('.rail-icon');if(icon)icon.innerHTML=cmmIcon(button.dataset.page==='home'?'smart':button.dataset.page,26);});
+$$('button[data-page]').forEach(button=>button.addEventListener('click',()=>navigatePage(button.dataset.page,true,true)));
+$$('.rail-item').forEach(button=>{const icon=button.querySelector('.rail-icon');if(icon)icon.innerHTML=cmmIcon(button.dataset.page,24);button.title=button.textContent.trim();});
 $('#scanOrbitIcon').innerHTML=careArtwork('home');
 $$('.care-tile').forEach((tile,index)=>{
   const page=['cleanup','protection','performance','applications','clutter','ai'][index];
@@ -3874,7 +3802,7 @@ poll();
 loadDetectedCLIs();
 </script>
 </body>
-</html>'''.replace("__PROFILES__", profiles).replace("__VERSION__", __version__).replace("__CARE_CSS__", "\n".join(files("reconspace").joinpath("assets", name).read_text(encoding="utf-8") for name in ("care.css", "experience.css", "care-flow.css", "benchmark.css", "optimizer.css", "quick-clean.css", "smart-care.css", "theme.css", "desktop-shell.css"))).replace("__CARE_MOTION__", files("reconspace").joinpath("assets/care-motion.js").read_text(encoding="utf-8")).replace("__SPACE_LENS__", files("reconspace").joinpath("assets/space-lens.js").read_text(encoding="utf-8")).replace("__CARE_FLOW__", files("reconspace").joinpath("assets/care-flow.js").read_text(encoding="utf-8")).replace("__BENCHMARK_JS__", files("reconspace").joinpath("assets/benchmark.js").read_text(encoding="utf-8")).replace("__OPTIMIZER_JS__", files("reconspace").joinpath("assets/optimizer.js").read_text(encoding="utf-8")).replace("__QUICK_CLEAN_JS__", "\n".join(files("reconspace").joinpath("assets", name).read_text(encoding="utf-8") for name in ("quick-clean.js", "apps-startup.js", "smart-care.js")))
+</html>'''.replace("__PROFILES__", profiles).replace("__VERSION__", __version__).replace("__CARE_CSS__", "\n".join(files("reconspace").joinpath("assets", name).read_text(encoding="utf-8") for name in ("care.css", "experience.css", "care-flow.css", "benchmark.css", "optimizer.css", "quick-clean.css", "smart-care.css", "theme.css", "desktop-shell.css"))).replace("__CARE_MOTION__", files("reconspace").joinpath("assets/care-motion.js").read_text(encoding="utf-8")).replace("__SPACE_LENS__", files("reconspace").joinpath("assets/space-lens.js").read_text(encoding="utf-8")).replace("__CARE_FLOW__", files("reconspace").joinpath("assets/care-flow.js").read_text(encoding="utf-8")).replace("__BENCHMARK_JS__", files("reconspace").joinpath("assets/benchmark.js").read_text(encoding="utf-8")).replace("__OPTIMIZER_JS__", files("reconspace").joinpath("assets/optimizer.js").read_text(encoding="utf-8")).replace("__QUICK_CLEAN_JS__", "\n".join(files("reconspace").joinpath("assets", name).read_text(encoding="utf-8") for name in ("quick-clean.js", "apps-startup.js", "smart-care.js"))).replace("__LOGO__", logo)
 
 
 @lru_cache(maxsize=1)
@@ -4315,7 +4243,8 @@ class Handler(BaseHTTPRequestHandler):
                     scan = CARE.result
                 if scan is None or body.get("scan_id") != scan.scan_id:
                     return {"ok": False, "error": "These results are out of date. Scan again."}
-                return careactions.clean_selected(scan, ids, confirm=body.get("confirm") is True)
+                CARE.report_cleaned([])
+                return careactions.clean_selected(scan, ids, confirm=body.get("confirm") is True, progress=CARE.report_cleaned)
             self._change(care_clean)
             return
 

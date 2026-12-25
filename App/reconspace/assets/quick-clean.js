@@ -125,7 +125,7 @@ const QuickClean = (() => {
         <div><b id="quickTotal"></b><small>Goes to the Recycle Bin. Space is freed when you empty it.</small></div>
         <span>
           ${locked ? '<button type="button" class="secondary" onclick="restartAsAdmin()">Restart as administrator</button>' : ''}
-          <button type="button" class="secondary" onclick="showHistory()">History</button>
+          <button type="button" class="secondary" onclick="navigatePage('activity')">History</button>
           <button type="button" class="secondary" onclick="confirmEmptyRecycleBin()">Empty Recycle Bin${data.recycle_bin.item_count ? ` (${bytes(data.recycle_bin.size_bytes)})` : ''}</button>
           <button type="button" class="primary" id="quickRun" onclick="QuickClean.confirm()">Clean selected</button>
         </span>

@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.9.0 — 2026-12-23
+
+### Changed
+
+- **Redesigned interface.** Smart Care is one board of five cards that stays on screen through the scan, the results and cleaning. Each care section opens on its own landing page and shows its results as a few large cards.
+- The menu holds the six care sections, My Tools, My Activity and Settings. It shrinks to icons while you work.
+- The full audit, Optimizer, Benchmark, Reports, AI Advisor and Space Lens moved to **My Tools**. History is now **My Activity**.
+- Warmer colours. Blue is used only for Applications.
+- New illustrations and a new logo.
+- Screens change with short transitions. They follow the Windows reduced-motion setting and the Motion setting in ReconSpace.
+- During a scan each card is marked done when its own checks finish, and cleaning shows which items have been handled.
+- The Windows app draws its own background instead of using acrylic glass.
+
+### Fixed
+
+- Some selected buttons in AI Advisor had text too close to their background colour to read.
+
 ## 1.8.0 — 2026-12-22
 
 ### Added

@@ -103,6 +103,14 @@ class SmartCareTests(unittest.TestCase):
         self.assertEqual(self.bin, [])
         self.assertTrue(cache.exists())
 
+    def test_cleaning_reports_each_item_as_it_goes(self):
+        for profile in ("Default", "Profile 1"):
+            self.write(f"local/Google/Chrome/User Data/{profile}/Cache/data")
+        scan, seen = self.scan(), []
+        items = self.items(scan, "browser_cache")
+        self.clean(scan, items, progress=seen.append)
+        self.assertEqual(seen, [[items[0].id], [items[0].id, items[1].id]])
+
     def test_unknown_ids_are_refused(self):
         out = careactions.clean_selected(self.scan(), ["../../Windows", "nope"], confirm=True)
         self.assertEqual({row["status"] for row in out["items"]}, {"rejected"})
@@ -222,6 +230,18 @@ class SmartCareTests(unittest.TestCase):
 
 
 class SmartCareInterfaceTests(unittest.TestCase):
+    def test_every_section_is_reported_finished_once_its_jobs_are_done(self):
+        seen = []
+        with mock.patch.object(smartcare, "_scan_clutter", return_value=([], [])), \
+                mock.patch.object(smartcare, "_inventory", return_value={}), \
+                mock.patch.object(smartcare, "_scan_target", side_effect=lambda target, *_: smartcare.CareCategory(
+                    target.id, target.module, target.group, target.label, target.description)):
+            smartcare.run_smart_scan(progress=seen.append)
+        states = [state["finished"] for state in seen if "finished" in state]
+        self.assertEqual(set(states[-1]), {"cleanup", "protection", "performance", "applications", "clutter"})
+        for before, after in zip(states, states[1:]):
+            self.assertLessEqual(set(before), set(after))
+
     def test_host_actions_accept_only_known_values(self):
         with mock.patch.object(carehost, "start_detached") as start:
             self.assertFalse(carehost.defender_action("-Restore")["ok"])

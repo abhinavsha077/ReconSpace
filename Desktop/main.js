@@ -3,15 +3,13 @@
 // The app is one native window. The Python engine (the same one the web
 // dashboard uses) runs as a hidden child process bound to 127.0.0.1 with a
 // random port and a per-launch token; the window loads its UI and nothing
-// else. On Windows 11 the window uses the system acrylic material, so the
-// glass you see is real Windows glass, not a browser page.
+// else.
 'use strict';
 
 const { app, BrowserWindow, Menu, shell, nativeTheme, screen } = require('electron');
 const { spawn } = require('node:child_process');
 const path = require('node:path');
 const fs = require('node:fs');
-const os = require('node:os');
 
 const APP_NAME = 'ReconSpace';
 let mainWindow = null;
@@ -25,19 +23,6 @@ const firstInstance = app.requestSingleInstanceLock();
 if (!firstInstance) app.quit();
 app.setAppUserModelId('com.reconspace.desktop');
 nativeTheme.themeSource = 'dark';
-
-function windowsBuild() {
-  if (process.platform !== 'win32') return 0;
-  const parts = os.release().split('.');
-  return Number(parts[2] || 0);
-}
-
-// Acrylic needs Windows 11 22H2 (build 22621) or later. Older systems get a
-// solid dark window with CSS glass panels instead.
-function material() {
-  if (process.env.RECONSPACE_MATERIAL) return process.env.RECONSPACE_MATERIAL;
-  return windowsBuild() >= 22621 ? 'acrylic' : 'none';
-}
 
 function engineCommand() {
   if (app.isPackaged) {
@@ -101,7 +86,6 @@ function showSplash(errorText) {
 }
 
 function createWindow() {
-  const mat = material();
   const { width: sw, height: sh } = screen.getPrimaryDisplay().workAreaSize;
   mainWindow = new BrowserWindow({
     title: APP_NAME,
@@ -111,17 +95,15 @@ function createWindow() {
     minHeight: 640,
     show: false,
     icon: path.join(__dirname, 'build', process.platform === 'win32' ? 'icon.ico' : 'icon.png'),
-    backgroundColor: mat === 'none' ? '#16252b' : '#00000000',
-    backgroundMaterial: mat === 'none' ? undefined : mat,
+    backgroundColor: '#24060f',
     titleBarStyle: 'hidden',
-    titleBarOverlay: { color: '#00000000', symbolColor: '#e6f3f5', height: 44 },
+    titleBarOverlay: { color: '#00000000', symbolColor: '#ffffff', height: 44 },
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
       spellcheck: false,
-      additionalArguments: [`--reconspace-material=${mat}`],
     },
   });
   mainWindow.webContents.setUserAgent(`${mainWindow.webContents.getUserAgent()} ReconSpaceDesktop/${app.getVersion()}`);

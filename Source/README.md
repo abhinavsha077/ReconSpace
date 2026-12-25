@@ -1,15 +1,21 @@
-# ReconSpace 1.8.0
+# ReconSpace 1.9.0
 
 ReconSpace is a **local Windows storage intelligence, security benchmark auditor, and reversible system optimization suite**. It is designed for machines where conventional cleaners and blunt batch scripts are too risky—especially development workstations, enterprise fleets, cybersecurity labs, and performance-tuned PCs.
 
-**Version:** 1.8.0  
+**Version:** 1.9.0  
 **Report schema:** 4  
 **Runtime dependencies:** Python 3.11+ only for source/`.pyz` usage  
 **Default network behavior:** None; the dashboard binds to `127.0.0.1` only. The AI Audit Advisor can query LLM endpoints if explicitly requested with your own API key, and automatically redacts PII before transmission.
 
 Audits only read. Cleaning and optimizing are separate steps that run only after you pick items and confirm. Cleaned files go to the Recycle Bin, and registry and service changes are recorded so they can be undone.
 
-## What is new in 1.8.0
+## What is new in 1.9.0
+
+- **Redesigned interface**: one Smart Care board from scan to clean, a landing page for each section, and results shown as a few large cards.
+- **My Tools** holds the full audit, Optimizer, Benchmark, Reports, AI Advisor and Space Lens. **My Activity** shows what ReconSpace has changed.
+- New colours, illustrations and logo, with short transitions that respect reduced motion.
+
+## What was new in 1.8.0
 
 - **Smart Care**: one scan finds temporary files, app caches, and large, old and duplicate files. You see every location before anything moves, and it all goes to the Recycle Bin.
 - **Windows app**: an installer with its own window, so Python is not needed. See [Desktop](../Desktop/README.md).
