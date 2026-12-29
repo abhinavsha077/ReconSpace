@@ -182,4 +182,4 @@ ReconSpace never collects personal data, system usernames, or network addresses.
 
 ## 📄 License
 
-This project is licensed under the [MIT License](LICENSE).
+This project is licensed under the [MIT License](LICENSE). Parts adapted from other projects are listed in [THIRD_PARTY_NOTICES.md](Source/THIRD_PARTY_NOTICES.md).

@@ -8,6 +8,7 @@ import queue
 import re
 import subprocess
 import threading
+import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Callable
@@ -1134,6 +1135,79 @@ def _collect_component_store() -> CollectorResult:
     return raw
 
 
+def _cells(char: str) -> int:
+    """Terminal columns a character fills: winget lines its table up by these, not by characters."""
+    if unicodedata.combining(char):
+        return 0
+    return 2 if unicodedata.east_asian_width(char) in "WF" else 1
+
+
+def _columns(line: str, start: int, end: float) -> str:
+    at, found = 0, []
+    for char in line:
+        if at >= end:
+            break
+        if at >= start:
+            found.append(char)
+        at += _cells(char)
+    return "".join(found).strip()
+
+
+def parse_winget_table(output: str) -> list[dict[str, str]] | None:
+    """Rows of a ``winget list`` table in any Windows language, or None when there is no table.
+
+    Headers are translated, but their order never changes and a line of dashes always follows them.
+    The approach comes from Kudu (see ``data/KUDU-LICENSE.txt``).
+    """
+    lines = [line.rsplit("\r", 1)[-1] for line in output.replace("\r\n", "\n").split("\n")]  # progress bars redraw one line
+    rule = next((i for i in range(1, len(lines)) if re.fullmatch(r"-{3,}\s*", lines[i]) and lines[i - 1].strip()), None)
+    if rule is None:
+        return None
+    header, body = lines[rule - 1], [line for line in lines[rule + 1:] if line.strip()]
+    starts = [(match.group(), sum(map(_cells, header[:match.start()]))) for match in re.finditer(r"\S+", header)]
+    english = all(word.lower() in {"name", "id", "version", "available", "source"} for word, _ in starts)
+    kept: list[tuple[str, int]] = []
+    for word, start in starts:
+        # Some languages use two words for one header. A real column has values that begin right under it.
+        previous = kept[-1] if kept else None
+        if previous and start - previous[1] - sum(map(_cells, previous[0])) == 1 and not english:
+            begins = sum(bool(_columns(line, start, start + 1)) and not _columns(line, start - 1, start) for line in body)
+            cuts = sum(bool(_columns(line, start - 1, start)) for line in body)
+            if begins <= cuts:
+                kept[-1] = f"{previous[0]} {word}", previous[1]
+                continue
+        kept.append((word, start))
+    if len(kept) < 3:
+        return None
+    names = ["name", "id", "version", "available", "source"]
+    if len(kept) == 4:  # without updates winget leaves "Available" out; in English the header says which it is
+        names = ["name", "id", "version", "available" if kept[3][0].lower() == "available" else "source"]
+    bounds = [start for _, start in kept] + [float("inf")]
+    rows = []
+    for line in body:
+        row = {"available": "", "source": "", **{name: _columns(line, int(bounds[i]), bounds[i + 1]) for i, name in enumerate(names[:len(kept)])}}
+        # The closing sentences ("7 upgrades available.") have no single-word ID in the ID column.
+        if not row["id"] or re.search(r"\s", row["id"]) or not row["version"]:
+            continue
+        for key in ("version", "available"):
+            row[key] = re.sub(r"^[<>]\s*", "", row[key])  # winget is unsure of the exact version
+        rows.append(row)
+    return rows
+
+
+def _newer_copy_installed(row: dict[str, str], rows: list[dict[str, str]]) -> bool:
+    """winget can list two programs under one ID. The update is not needed when the other one already has it."""
+    def number(version: str) -> tuple[int, ...] | None:
+        return tuple(map(int, version.split("."))) if re.fullmatch(r"\d+(?:\.\d+)*", version) else None
+
+    wanted = number(row["available"])
+    return any(
+        other["id"] == row["id"] and other["version"] != row["version"]
+        and (other["version"] == row["available"] or bool(wanted and (number(other["version"]) or ()) >= wanted))
+        for other in rows
+    )
+
+
 def collect_winget_catalog_correlation(installed_apps: list[ApplicationRecord] | None = None) -> CollectorResult:
     """Correlate installed software against winget packages to detect available upgrades."""
     if not IS_WINDOWS:
@@ -1155,37 +1229,21 @@ def collect_winget_catalog_correlation(installed_apps: list[ApplicationRecord] |
                 ok=False,
                 error=f"winget returned code {proc.returncode}: {proc.stderr[:200]}",
             )
-        lines = proc.stdout.splitlines()
-        header_idx = next((i for i, l in enumerate(lines[:15]) if "Name" in l and "Id" in l and "Version" in l), -1)
-        if header_idx == -1:
-            return CollectorResult(name="winget_catalog_correlation", ok=False, error="Header row not found in winget output")
-
-        h = lines[header_idx]
-        id_idx = h.find("Id")
-        ver_idx = h.find("Version")
-        avail_idx = h.find("Available")
-        src_idx = h.find("Source")
-
+        rows = parse_winget_table(proc.stdout)
+        if rows is None:
+            return CollectorResult(name="winget_catalog_correlation", ok=False, error="winget did not print a list of apps")
         pkgs: list[dict[str, Any]] = []
-        for line in lines[header_idx + 2:]:
-            if not line.strip() or line.startswith("-") or line.startswith("<"):
-                continue
-            name = line[:id_idx].strip()
-            pkg_id = line[id_idx:ver_idx].strip() if ver_idx != -1 else ""
-            ver = line[ver_idx:avail_idx].strip() if avail_idx != -1 else line[ver_idx:].strip()
-            avail = line[avail_idx:src_idx].strip() if src_idx != -1 and avail_idx != -1 else (line[avail_idx:].strip() if avail_idx != -1 else "")
-            src = line[src_idx:].strip() if src_idx != -1 else ""
-            if pkg_id or name:
-                has_up = bool(avail and avail != ver and not avail.startswith("<"))
-                pkgs.append({
-                    "name": name,
-                    "id": pkg_id,
-                    "version": ver,
-                    "available_version": avail,
-                    "source": src,
-                    "has_update": has_up,
-                    "upgrade_command": f'winget upgrade --id "{pkg_id}"' if pkg_id else "",
-                })
+        for row in rows:
+            available = row["available"]
+            pkgs.append({
+                "name": row["name"],
+                "id": row["id"],
+                "version": row["version"],
+                "available_version": available,
+                "source": row["source"],
+                "has_update": bool(available and available != row["version"]) and not _newer_copy_installed(row, rows),
+                "upgrade_command": f'winget upgrade --id "{row["id"]}"' if row["id"] else "",
+            })
 
         upgrades = [p for p in pkgs if p["has_update"]]
         return CollectorResult(

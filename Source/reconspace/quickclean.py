@@ -9,11 +9,12 @@ from __future__ import annotations
 import os
 import shutil
 import string
+import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor, wait
 from typing import Any, Callable
 
-from . import history
+from . import history, keeplist
 from .actions.safety import is_user_admin
 from .runner import (
     check_active_process_locks,
@@ -23,6 +24,7 @@ from .runner import (
     managed_cleanup_dirs,
     measure_path,
     query_recycle_bin,
+    recording,
     recycle_folder_contents,
     running_process_names,
 )
@@ -81,9 +83,9 @@ def _cache_targets() -> list[dict[str, Any]]:
 
 
 def _targets() -> list[dict[str, Any]]:
-    targets = _fixed_targets() + _cache_targets()
+    targets, kept = _fixed_targets() + _cache_targets(), keeplist.forms()
     for target in targets:
-        target["paths"] = [p for p in target["paths"] if p and os.path.isdir(p)]
+        target["paths"] = [p for p in target["paths"] if p and os.path.isdir(p) and (is_contents_only_dir(p) or not keeplist.touches(p, kept))]
     return [target for target in targets if target["paths"]]
 
 
@@ -176,12 +178,14 @@ def clean(ids: list[str], confirm: bool = False, progress: Callable[[dict[str, A
     owners = {os.path.normcase(os.path.abspath(path)): target["title"] for target in _targets() if target["id"] in wanted for path in target["paths"]}
     if not owners:
         return {"ok": False, "error": "Nothing to clean was selected."}
-    result = execute_action_pipeline(list(owners), dry_run=False, confirm=True, progress_callback=progress)
+    started = time.time()
+    with recording() as moved:
+        result = execute_action_pipeline(list(owners), dry_run=False, confirm=True, progress_callback=progress)
     for action in result["actions"]:
         action["title"] = owners.get(os.path.normcase(action["path"]), action["path"])
     done = list(dict.fromkeys(a["title"] for a in result["actions"] if a["status"] == "SUCCESS_RECYCLED"))
     if done:
-        history.record("clean", "Quick Clean: " + ", ".join(done), moved_bytes=result["total_freed_bytes"])
+        history.record("clean", "Quick Clean: " + ", ".join(done), moved_bytes=result["total_freed_bytes"], moved=moved, started=started)
     return {
         "ok": True, "moved_bytes": result["total_freed_bytes"], "actions": result["actions"],
         "cleaned": sum(a["status"] == "SUCCESS_RECYCLED" for a in result["actions"]), "recycle_bin": query_recycle_bin(),

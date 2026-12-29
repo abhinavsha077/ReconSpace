@@ -9,6 +9,13 @@ ReconSpace is a **local Windows storage intelligence, security benchmark auditor
 
 Audits only read. Cleaning and optimizing are separate steps that run only after you pick items and confirm. Cleaned files go to the Recycle Bin, and registry and service changes are recorded so they can be undone.
 
+## Coming next
+
+- **Wider clean-up**: caches of about 120 apps and 21 browsers, used app updates, old driver installers, leftovers of removed apps, and broken shortcuts.
+- **Close and clean**: ask an open app to close, then clean what it held back.
+- **Put back**: return a whole cleanup from the Recycle Bin, in My Activity.
+- **Keep**: choose what is never suggested again.
+
 ## What is new in 1.9.0
 
 - **Redesigned interface**: one Smart Care board from scan to clean, a landing page for each section, and results shown as a few large cards.
@@ -458,4 +465,4 @@ The manifest updater writes atomically. The ZIP builder verifies every listed fi
 
 ## License
 
-See [LICENSE.txt](LICENSE.txt).
+See [LICENSE.txt](LICENSE.txt). Parts adapted from other projects are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

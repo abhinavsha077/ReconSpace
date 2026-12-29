@@ -19,7 +19,8 @@ from concurrent.futures import Future, ThreadPoolExecutor, wait
 from dataclasses import asdict, dataclass, field
 from typing import Any, Callable, Iterator
 
-from . import apps, carehost, startup
+from . import apps, carehost, coverage, keeplist, removedapps, shortcuts, startup
+from .coverage import AppRule, Root
 from .duplicates import DuplicateScanCancelled, find_duplicate_groups
 from .runner import (
     STATEFUL_EXTENSIONS,
@@ -51,7 +52,6 @@ MAX_ITEMS_PER_CATEGORY = 400
 MAX_CLUTTER_FILES = 120_000
 
 CancelCheck = Callable[[], bool]
-Root = tuple[str, ...]
 
 
 class SmartScanCancelled(RuntimeError):
@@ -64,6 +64,7 @@ class JunkTarget:
 
     A root is an environment variable name followed by folder names; ``*`` matches any folder.
     With ``patterns``, only matching files are touched and the folder itself always stays.
+    ``rules`` are folders of named apps, which can have their own minimum age and program to close.
     """
 
     id: str
@@ -79,39 +80,50 @@ class JunkTarget:
     action: str = "recycle"  # recycle | manual
     needs_admin: bool = False
     note: str = ""
+    rules: tuple[AppRule, ...] = ()
+    skip_if_child: str = ""  # leave a folder alone while it has this folder inside
 
 
-_CHROMIUM: tuple[Root, ...] = (
-    ("LOCALAPPDATA", "Google", "Chrome", "User Data"),
-    ("LOCALAPPDATA", "Microsoft", "Edge", "User Data"),
-    ("LOCALAPPDATA", "BraveSoftware", "Brave-Browser", "User Data"),
-    ("LOCALAPPDATA", "Vivaldi", "User Data"),
-)
-_PROFILES = ("Default", "Profile *", "Guest Profile")
+@dataclass(frozen=True)
+class Place:
+    """One folder of a target on this PC."""
+
+    path: str
+    label: str
+    min_age_hours: float = 0.0
+    process: str = ""
+
+
 _ELECTRON: tuple[Root, ...] = (
     ("APPDATA", "discord"), ("APPDATA", "Slack"), ("APPDATA", "Microsoft", "Teams"), ("APPDATA", "Code"), ("APPDATA", "Cursor"),
     ("APPDATA", "Notion"), ("APPDATA", "Figma"), ("APPDATA", "Zoom"), ("APPDATA", "obsidian"),
     ("LOCALAPPDATA", "Packages", "MSTeams_8wekyb3d8bbwe", "LocalCache", "Microsoft", "MSTeams", "EBWebView", "Default"),
 )
 _CACHES = ("Cache", "Code Cache", "GPUCache")
+_LOG_PATTERNS = ("*.log", "*.log.*", "*.etl", "*.dmp", "*.odl", "*.odlgz", "*.aodl")
+_USER_LOGS = tuple(root for root in coverage.log_folders() if root[0] != "ProgramData")
+_SHARED_LOGS = tuple(root for root in coverage.log_folders() if root[0] == "ProgramData")
 
 
-def _profiles(*tail: str) -> tuple[Root, ...]:
-    return tuple((*base, profile, *tail) for base in _CHROMIUM for profile in _PROFILES)
+def _profiles(*tail: str) -> tuple[AppRule, ...]:
+    """The same folder in every profile of every Chromium browser."""
+    return tuple(AppRule(rule.name, tuple((*root, *tail) for root in rule.roots), rule.process) for rule in coverage.chromium_profiles())
 
 
 JUNK_TARGETS: tuple[JunkTarget, ...] = (
     JunkTarget("user_temp", "System junk", "Temporary files", "Files apps left in your temp folder. Anything used or added in the last day is kept.",
                (("TEMP",),)),
     JunkTarget("windows_temp", "System junk", "Windows temporary files", "Temporary files in the Windows folder older than a day.",
-               (("SystemRoot", "Temp"),), needs_admin=True),
+               (("SystemRoot", "Temp"), ("SystemRoot", "SystemTemp"),
+                *(("SystemRoot", "ServiceProfiles", name, "AppData", "Local", "Temp") for name in ("LocalService", "NetworkService"))), needs_admin=True),
     JunkTarget("thumbnail_cache", "System junk", "Thumbnail and icon cache", "File Explorer rebuilds these previews by itself.",
                (("LOCALAPPDATA", "Microsoft", "Windows", "Explorer"),), patterns=("thumbcache_*.db", "iconcache_*.db")),
     JunkTarget("inet_cache", "System junk", "Internet cache", "Old web content cached by Windows itself.",
                (("LOCALAPPDATA", "Microsoft", "Windows", "INetCache"),), min_age_hours=24),
-    JunkTarget("shader_cache", "System junk", "Graphics shader cache", "Games rebuild these on the next launch.",
+    JunkTarget("shader_cache", "System junk", "Graphics shader cache", "Games and apps rebuild these. Until they have, they can start slower and stutter.",
                (("LOCALAPPDATA", "D3DSCache"), ("LOCALAPPDATA", "NVIDIA", "DXCache"), ("LOCALAPPDATA", "NVIDIA", "GLCache"),
-                ("LOCALAPPDATA", "AMD", "DxCache"), ("LOCALAPPDATA", "AMD", "DxcCache"), ("LOCALAPPDATA", "AMD", "GLCache"))),
+                ("LOCALAPPDATA", "AMD", "DxCache"), ("LOCALAPPDATA", "AMD", "DxcCache"), ("LOCALAPPDATA", "AMD", "GLCache")),
+               rules=coverage.app_rules("shader_cache"), preselect=False),
     JunkTarget("windows_update_cache", "System junk", "Windows Update downloads", "Windows downloads these again if it needs them.",
                (("SystemRoot", "SoftwareDistribution", "Download"),), needs_admin=True),
     JunkTarget("delivery_optimization", "System junk", "Delivery Optimization cache", "Update pieces Windows keeps to share with other PCs.",
@@ -125,39 +137,49 @@ JUNK_TARGETS: tuple[JunkTarget, ...] = (
     JunkTarget("crash_dumps", "System junk", "App crash dumps", "Memory snapshots saved when apps crash. Only useful for debugging.",
                (("LOCALAPPDATA", "CrashDumps"),)),
     JunkTarget("app_logs", "System junk", "App logs", "Log files older than a week.",
-               (("LOCALAPPDATA", "*", "logs"),), patterns=("*.log", "*.log.*", "*.etl", "*.dmp"), recursive=True, min_age_hours=7 * 24),
+               (("LOCALAPPDATA", "*", "logs"), *_USER_LOGS), patterns=_LOG_PATTERNS, recursive=True, min_age_hours=7 * 24),
+    JunkTarget("service_logs", "System junk", "Windows and service logs", "Setup, update and service logs older than a week.",
+               (("SystemRoot", "Logs", "CBS"), ("SystemRoot", "Logs", "DISM"), ("ProgramData", "USOShared", "Logs"), *_SHARED_LOGS),
+               patterns=(*_LOG_PATTERNS, "CbsPersist_*.cab"), recursive=True, min_age_hours=7 * 24, needs_admin=True),
+    JunkTarget("app_updates", "System junk", "Used app updates", "Installers that apps kept after updating themselves, older than two weeks.",
+               (("LOCALAPPDATA", "*-updater"),), patterns=("installer.exe", "current.blockmap"), min_age_hours=14 * 24, skip_if_child="pending"),
+    JunkTarget("driver_installers", "System junk", "Old driver installers",
+               "Setup files graphics and chipset drivers leave behind, older than two weeks. Installed drivers are kept.",
+               (), rules=coverage.app_rules("driver_installers"), preselect=False, needs_admin=True),
+    JunkTarget("blue_screen_dumps", "System junk", "Blue screen dumps",
+               "Memory snapshots from Windows crashes, sometimes several GB. Keep them if you are looking into a crash.",
+               (("SystemRoot",), ("SystemRoot", "Minidump"), ("SystemRoot", "LiveKernelReports"), ("SystemRoot", "LiveKernelReports", "*")),
+               patterns=("*.dmp",), preselect=False, needs_admin=True),
     JunkTarget("old_windows", "System junk", "Previous Windows installation", "Left over from a Windows upgrade.",
                (("SystemDrive", "Windows.old"),), action="manual", preselect=False,
                note="Windows protects these files. Remove them in Settings > System > Storage > Temporary files."),
     JunkTarget("browser_cache", "Browser and app caches", "Browser caches",
                "Cached pages and scripts. Sign-ins, history and bookmarks are kept. Close the browser first.",
-               tuple(root for cache in _CACHES for root in _profiles(cache))
-               + tuple((*base, name) for base in _CHROMIUM for name in ("ShaderCache", "GrShaderCache"))
-               + tuple(("LOCALAPPDATA", "Opera Software", name, cache) for name in ("Opera Stable", "Opera GX Stable") for cache in _CACHES)
-               + (("LOCALAPPDATA", "Mozilla", "Firefox", "Profiles", "*", "cache2"),)),
-    JunkTarget("app_caches", "Browser and app caches", "App caches", "Caches of Teams, Discord, Slack, VS Code and similar apps. Close the app first.",
-               tuple((*base, cache) for base in _ELECTRON for cache in (*_CACHES, "CachedData"))),
+               (), rules=coverage.browser_cache_rules()),
+    JunkTarget("app_caches", "Browser and app caches", "App caches", "Caches of Teams, Discord, Slack, VS Code, Claude and about 80 other apps. Close the app first.",
+               tuple((*base, cache) for base in _ELECTRON for cache in (*_CACHES, "CachedData")), rules=coverage.app_rules("app_caches")),
+    JunkTarget("game_launchers", "Browser and app caches", "Game launcher caches",
+               "Web caches of Steam, Epic Games, EA, Battle.net and others. Games and saves are not touched.",
+               (), rules=coverage.app_rules("game_launchers")),
     JunkTarget("store_app_cache", "Browser and app caches", "Store app temporary files", "Temporary folders of Microsoft Store apps.",
                (("LOCALAPPDATA", "Packages", "*", "AC", "Temp"), ("LOCALAPPDATA", "Packages", "*", "AC", "INetCache"),
                 ("LOCALAPPDATA", "Packages", "*", "TempState")), min_age_hours=24),
     JunkTarget("web_app_data", "Browser and app caches", "Offline web app data", "Lets web apps open without internet. Sites download it again.",
-               _profiles("Service Worker", "CacheStorage") + tuple((*base, "Service Worker", "CacheStorage") for base in _ELECTRON),
+               tuple((*base, "Service Worker", "CacheStorage") for base in _ELECTRON), rules=_profiles("Service Worker", "CacheStorage"),
                preselect=False),
-    JunkTarget("media_cache", "Browser and app caches", "Spotify streaming cache", "Songs you played recently. Spotify streams them again.",
-               (("LOCALAPPDATA", "Spotify", "Data"),), preselect=False),
+    JunkTarget("media_cache", "Browser and app caches", "Media caches", "Previews and streams kept by Spotify, Telegram, Kodi and Adobe apps. They are fetched or built again.",
+               (("LOCALAPPDATA", "Spotify", "Data"),), rules=coverage.app_rules("media_cache"), preselect=False),
     JunkTarget("dev_caches", "Developer caches", "Package and build caches",
-               "npm, pip, Yarn, NuGet, Cargo, Go, uv and Gradle downloads. Your next build downloads them again, which can be slow.",
-               (("LOCALAPPDATA", "npm-cache"), ("APPDATA", "npm-cache"), ("LOCALAPPDATA", "pip", "Cache"), ("LOCALAPPDATA", "Yarn", "Cache"),
-                ("LOCALAPPDATA", "NuGet", "v3-cache"), ("USERPROFILE", ".cargo", "registry", "cache"), ("LOCALAPPDATA", "go-build"),
-                ("LOCALAPPDATA", "uv", "cache"), ("USERPROFILE", ".gradle", "caches")), preselect=False),
+               "Downloads and build files of npm, pip, NuGet, Cargo, Go, Gradle, JetBrains, Unity and others. Your next build makes them again, which can be slow.",
+               (("LOCALAPPDATA", "uv", "cache"),), rules=coverage.app_rules("dev_caches"), preselect=False),
     JunkTarget("recent_items", "Privacy", "Recent files list", "Clears the list of recently opened files. The files themselves are not touched.",
                (("APPDATA", "Microsoft", "Windows", "Recent"),), module="protection",
                patterns=("*.lnk", "*.automaticDestinations-ms", "*.customDestinations-ms"), recursive=True, preselect=False),
     JunkTarget("browser_history", "Privacy", "Browsing history", "Pages you visited. Bookmarks and passwords are kept. Close the browser first.",
-               _profiles(), module="protection",
+               (), rules=_profiles(), module="protection",
                patterns=("History", "History-journal", "Visited Links", "Top Sites", "Top Sites-journal"), preselect=False),
     JunkTarget("browser_cookies", "Privacy", "Cookies", "You will be signed out of websites. Close the browser first.",
-               _profiles("Network"), module="protection", patterns=("Cookies", "Cookies-journal"), preselect=False),
+               (), rules=_profiles("Network"), module="protection", patterns=("Cookies", "Cookies-journal"), preselect=False),
 )
 TARGETS = {target.id: target for target in JUNK_TARGETS}
 
@@ -174,6 +196,7 @@ class CareItem:
     action: str = "recycle"
     detail: str = ""
     keep: bool = False  # the copy of a duplicate that stays
+    blocked_by: list[str] = field(default_factory=list)  # programs to close first
 
 
 @dataclass
@@ -189,6 +212,7 @@ class CareCategory:
     size_bytes: int = 0
     items: list[CareItem] = field(default_factory=list)
     truncated: bool = False
+    keepable: bool = True  # False when an item is only some files of a folder that holds other things too
     error: str = ""
 
 
@@ -204,6 +228,8 @@ class SmartScanResult:
     def to_dict(self) -> dict[str, Any]:
         data = asdict(self)
         del data["duplicate_groups"]
+        blocking = {name for category in self.categories for item in category.items for name in item.blocked_by}
+        data["program_names"] = {name: coverage.program_name(name) for name in sorted(blocking)}
         return data
 
 
@@ -216,7 +242,9 @@ def _last_change(st: os.stat_result) -> float:
     return max(st.st_mtime, st.st_ctime)
 
 
-def _expand(root: Root) -> list[str]:
+def _expand(root: Root, listed: dict[str, list[tuple[str, str]]] | None = None) -> list[str]:
+    """Paths a root stands for. ``listed`` remembers folders already read, as many roots share a start."""
+    listed = {} if listed is None else listed
     base = os.environ.get(root[0], "").strip()
     if not base:
         return []
@@ -227,28 +255,76 @@ def _expand(root: Root) -> list[str]:
             continue
         found = []
         for path in paths:
-            try:
-                with os.scandir(path) as entries:
-                    found += [e.path for e in entries if fnmatch.fnmatch(e.name.lower(), part.lower()) and e.is_dir(follow_symlinks=False)]
-            except OSError:
-                continue
+            if path not in listed:
+                try:
+                    with os.scandir(path) as entries:
+                        listed[path] = [(e.name.lower(), e.path) for e in entries if e.is_dir(follow_symlinks=False) and not _entry_is_link(e)]
+                except OSError:
+                    listed[path] = []
+            found += [full for name, full in listed[path] if fnmatch.fnmatchcase(name, part.lower())]
         paths = found
     return paths
 
 
-def target_roots(target: JunkTarget) -> list[str]:
-    """Existing folders of a target that the safe cleaner would accept."""
-    roots: dict[str, str] = {}
-    for path in (os.path.abspath(p) for root in target.roots for p in _expand(root)):
-        try:
-            if not os.path.isdir(path) or _skip(os.lstat(path)):
+def _place_label(name: str, path: str) -> str:
+    """"Google Chrome › Profile 1 › Code Cache": the app, the profile if there are several, and the folder."""
+    parts = [part for part in os.path.normpath(path).split(os.sep) if part]
+    tail = parts[-2:] if parts[-1].lower() in {"cache_data", "cachestorage", "cache", "caches"} else parts[-1:]
+    profile = next((part for part in parts[-4:-1] if part.lower().startswith("profile ")), "")
+    shown = [name, *([profile] if profile and profile not in tail else []), *(part for part in tail if part.lower() not in {name.lower(), "default"})]
+    return " › ".join(shown[:4])
+
+
+def target_places(target: JunkTarget) -> list[Place]:
+    """Existing folders of a target that the safe cleaner would accept, without those on the keep list."""
+    listed: dict[str, list[tuple[str, str]]] = {}
+    kept = keeplist.forms()
+    places: dict[str, Place] = {}
+    for rule in (*target.rules, AppRule("", target.roots)):
+        for path in (os.path.abspath(p) for root in rule.roots for p in _expand(root, listed)):
+            key = os.path.normcase(path)
+            if key in places:
                 continue
-        except OSError:
-            continue
-        # Pattern targets name exact files and never remove the folder, so the folder may be a profile.
-        if target.action == "manual" or target.patterns or is_contents_only_dir(path) or not is_system_protected_path(path):
-            roots.setdefault(os.path.normcase(path), path)
-    return list(roots.values())
+            try:
+                if not os.path.isdir(path) or _skip(os.lstat(path)):
+                    continue
+            except OSError:
+                continue
+            if target.skip_if_child and os.path.isdir(os.path.join(path, target.skip_if_child)):
+                continue
+            # Pattern targets name exact files and never remove the folder, so the folder may be a profile.
+            if target.patterns:
+                if keeplist.covers(path, kept):
+                    continue
+            else:
+                if keeplist.touches(path, kept) and not is_contents_only_dir(path):
+                    continue
+                if target.action != "manual" and not is_contents_only_dir(path) and is_system_protected_path(path):
+                    continue
+            hours = max(target.min_age_hours, rule.min_age_days * 24)
+            places[key] = Place(path, _place_label(rule.name, path) if rule.name else _root_label(path), hours, rule.process)
+    if target.patterns and not target.recursive:
+        return list(places.values())
+    # A folder inside another one of the same target is already covered by it.
+    return [place for key, place in places.items() if not _inside_any(key, places)]
+
+
+def _inside_any(path: str, folders: Any) -> bool:
+    parent = os.path.dirname(path)
+    while parent != os.path.dirname(parent):
+        if parent in folders:
+            return True
+        parent = os.path.dirname(parent)
+    return False
+
+
+def target_roots(target: JunkTarget) -> list[str]:
+    return [place.path for place in target_places(target)]
+
+
+def programs_open(place: Place, running: set[str]) -> list[str]:
+    """Running programs that own this folder."""
+    return sorted({*check_active_process_locks(place.path, running), *({place.process} & running)})
 
 
 def matching_files(root: str, target: JunkTarget, cancel: CancelCheck | None = None) -> Iterator[tuple[str, int, float]]:
@@ -298,15 +374,16 @@ def _children(folder: str) -> list[str]:
         return []
 
 
-def _measure(root: str, target: JunkTarget, cancel: CancelCheck | None) -> tuple[int, int]:
+def _measure(place: Place, target: JunkTarget, cancel: CancelCheck | None) -> tuple[int, int]:
     """Bytes and files that cleaning this folder would move."""
+    root = place.path
     if target.action == "manual":
         return measure_path(root)[:2]
     if target.patterns:
         sizes = [size for _, size, _ in matching_files(root, target, cancel)]
         return sum(sizes), len(sizes)
-    if target.min_age_hours or is_contents_only_dir(root):
-        found = recycle_folder_contents(root, min_age_seconds=target.min_age_hours * HOUR or None, dry_run=True)
+    if place.min_age_hours or is_contents_only_dir(root):
+        found = recycle_folder_contents(root, min_age_seconds=place.min_age_hours * HOUR or None, dry_run=True)
         return found["bytes"], found["moved"]
     if target.group == "Developer caches":
         # One of these can hold 100,000 small files, so several threads share it.
@@ -320,24 +397,52 @@ def _measure(root: str, target: JunkTarget, cancel: CancelCheck | None) -> tuple
     return (0, 0) if any(stateful for _, _, stateful in found) else (sum(f[0] for f in found), sum(f[1] for f in found))
 
 
+def _junk_item(target: JunkTarget, place: Place, scan_id: str, size: int, files: int, needs_admin: bool, open_apps: list[str]) -> CareItem:
+    names = " and ".join(coverage.program_name(name) for name in open_apps)
+    blocked = "Needs administrator rights." if needs_admin else f"Close {names} first." if open_apps else ""
+    manual = target.action == "manual" or bool(blocked)
+    return CareItem(
+        _item_id(scan_id, target.id, place.path), place.label, place.path, size, files,
+        selected=target.preselect and not manual, action="manual" if manual else "recycle",
+        detail=blocked or target.note or ("Only " + ", ".join(target.patterns) if target.patterns else ""),
+        blocked_by=[] if needs_admin else open_apps,
+    )
+
+
+def release_closed(scan: SmartScanResult, running: set[str]) -> int:
+    """Offer items again whose programs have been closed since the scan. Returns how many."""
+    released = 0
+    for category in scan.categories:
+        target = TARGETS.get(category.id)
+        waiting = [item for item in category.items if item.blocked_by]
+        if target is None or not waiting:
+            continue
+        places = {place.path: place for place in target_places(target)}
+        for item in waiting:
+            place = places.get(item.path)
+            if place is None or programs_open(place, running):
+                continue
+            size, files = _measure(place, target, None)
+            category.items[category.items.index(item)] = _junk_item(target, place, scan.scan_id, size, files, category.needs_admin, [])
+            released += 1
+        category.items = [item for item in category.items if item.file_count]
+        category.items.sort(key=lambda item: -item.size_bytes)
+        category.size_bytes = sum(item.size_bytes for item in category.items)
+    return released
+
+
 def _scan_target(target: JunkTarget, scan_id: str, admin: bool, running: set[str], cancel: CancelCheck | None) -> CareCategory:
     category = CareCategory(
         target.id, target.module, target.group, target.label, target.description, target.note,
         review=not target.preselect, needs_admin=target.needs_admin and not admin,
+        keepable=not target.patterns and target.action != "manual",
     )
-    for root in target_roots(target):
+    for place in target_places(target):
         if cancel and cancel():
             raise SmartScanCancelled()
-        size, files = _measure(root, target, cancel)
-        if not files:
-            continue
-        open_apps = [name.removesuffix(".exe").capitalize() for name in check_active_process_locks(root, running)]
-        blocked = f"Close {', '.join(open_apps)} first, then scan again." if open_apps else "Needs administrator rights." if category.needs_admin else ""
-        manual = target.action == "manual" or bool(blocked)
-        category.items.append(CareItem(
-            _item_id(scan_id, target.id, root), _root_label(root), root, size, files,
-            selected=target.preselect and not manual, action="manual" if manual else "recycle", detail=blocked or target.note or ("Only " + ", ".join(target.patterns) if target.patterns else ""),
-        ))
+        size, files = _measure(place, target, cancel)
+        if files:
+            category.items.append(_junk_item(target, place, scan_id, size, files, category.needs_admin, programs_open(place, running)))
     return category
 
 
@@ -352,6 +457,7 @@ def clutter_roots() -> list[str]:
 
 def _user_files(cancel: CancelCheck | None) -> Iterator[tuple[str, os.stat_result]]:
     seen = 0
+    kept = keeplist.forms()
     stack = clutter_roots()
     while stack:
         if cancel and cancel():
@@ -366,7 +472,7 @@ def _user_files(cancel: CancelCheck | None) -> Iterator[tuple[str, os.stat_resul
                         st = entry.stat(follow_symlinks=False)
                     except OSError:
                         continue
-                    if _skip(st):
+                    if _skip(st) or kept and keeplist.covers(entry.path, kept):
                         continue
                     if statmod.S_ISDIR(st.st_mode):
                         # Files inside a project belong together; the full audit covers them.
@@ -421,6 +527,35 @@ def _scan_clutter(scan_id: str, cancel: CancelCheck | None) -> tuple[list[CareCa
     return [large, installers, copies], groups
 
 
+def _scan_tidy(scan_id: str, admin: bool, running: set[str], cancel: CancelCheck | None) -> list[CareCategory]:
+    """Leftovers of removed apps, and shortcuts that lead nowhere."""
+    leftovers = CareCategory(
+        "removed_apps", "clutter", "Tidy up", "Leftovers of removed apps",
+        "Folders named after apps that are no longer installed. They can hold settings and saved data, so look before you pick one.", review=True,
+    )
+    links = CareCategory("broken_shortcuts", "clutter", "Tidy up", "Broken shortcuts", "Shortcuts to programs and files that no longer exist.", review=True)
+    kept = keeplist.forms()
+    for found in removedapps.folders(running):
+        path = found["path"]
+        if is_system_protected_path(path) or keeplist.touches(path, kept):
+            continue
+        size, files, stateful = measure_path(path)
+        if files and not stateful:
+            leftovers.items.append(CareItem(
+                _item_id(scan_id, "leftover", path), found["app"], path, size, files,
+                detail="May hold saved games or profiles" if found["saves"] else "The app is no longer installed",
+            ))
+    for found in shortcuts.broken(admin, cancel):
+        if not keeplist.touches(found["path"], kept):
+            links.items.append(CareItem(
+                _item_id(scan_id, "shortcut", found["path"]), os.path.splitext(os.path.basename(found["path"]))[0], found["path"], found["size_bytes"],
+                modified_ts=found["modified_ts"], detail=f"{found['target']} is gone",
+            ))
+    leftovers.items.sort(key=lambda item: -item.size_bytes)
+    links.items.sort(key=lambda item: item.label.lower())
+    return [leftovers, links]
+
+
 # The sections _inventory() reports on.
 _HOST_MODULES = ("protection", "performance", "applications")
 
@@ -468,8 +603,8 @@ def run_smart_scan(progress: Callable[[dict[str, Any]], None] | None = None, can
     pool = ThreadPoolExecutor(8, thread_name_prefix="reconspace-care")
     lock = threading.Lock()
     done = 0
-    total = len(JUNK_TARGETS) + 2
-    waiting = Counter(target.module for target in JUNK_TARGETS) + Counter(("clutter", *_HOST_MODULES))
+    total = len(JUNK_TARGETS) + 3
+    waiting = Counter(target.module for target in JUNK_TARGETS) + Counter(("clutter", "clutter", *_HOST_MODULES))
 
     def submit(modules: tuple[str, ...], label: str, job: Callable[..., Any], *args: Any) -> Future:
         def finished(_: Future) -> None:
@@ -489,9 +624,10 @@ def run_smart_scan(progress: Callable[[dict[str, Any]], None] | None = None, can
     try:
         # The slowest jobs first, so they do not wait behind the quick ones.
         clutter = submit(("clutter",), "Large, old and duplicate files", _scan_clutter, scan_id, cancel)
+        tidy = submit(("clutter",), "Leftovers and shortcuts", _scan_tidy, scan_id, admin, running, cancel)
         facts = submit(_HOST_MODULES, "Apps, startup and protection", _inventory)
         targets = {t.id: submit((t.module,), t.label, _scan_target, t, scan_id, admin, running, cancel) for t in JUNK_TARGETS}
-        pending: set[Future] = {clutter, facts, *targets.values()}
+        pending: set[Future] = {clutter, tidy, facts, *targets.values()}
         while pending:
             if cancel and cancel():
                 raise SmartScanCancelled()
@@ -507,6 +643,10 @@ def run_smart_scan(progress: Callable[[dict[str, Any]], None] | None = None, can
             categories.append(CareCategory(target.id, target.module, target.group, target.label, target.description, error=str(exc)))
     _drop_overlaps(categories)
     clutter_categories, groups = clutter.result()
+    try:
+        clutter_categories = [*clutter_categories, *tidy.result()]
+    except OSError:
+        pass  # the app list or a folder could not be read; the other lists still stand
     for category in categories:
         category.items.sort(key=lambda item: -item.size_bytes)
     for category in (*categories, *clutter_categories):

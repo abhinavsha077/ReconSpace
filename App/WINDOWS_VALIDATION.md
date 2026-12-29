@@ -89,4 +89,15 @@ ReconSpace does not perform these steps automatically. Use a disposable/test mac
 56. Generate a plan and confirm every item remains `PENDING_REVIEW` with `Execution: NONE`.
 57. Build the EXE with `build_windows_exe.bat` if needed, then repeat Quick/Deep/report smoke tests against the EXE.
 
+## Wider clean-up (unreleased)
+
+58. Run Smart Care with Chrome open. Confirm it offers to close Chrome, that Chrome closes normally, and that its caches are then selected.
+59. Repeat with an app that stays next to the clock, such as Discord. Confirm ReconSpace says it is still open and leaves its cache alone.
+60. Clean, then use **Put back** in My Activity. Confirm files are back in place and gone from the Recycle Bin.
+61. Clean, create a new file with the same name in the old place, then put back. Confirm the new file is untouched.
+62. Uninstall a small app in Windows Settings between two scans. Confirm its folder appears under Leftovers of removed apps, not selected.
+63. Make a shortcut to a program and delete the program. Confirm it is listed as broken. Unplug a USB drive a shortcut points to and confirm that one is not listed.
+64. Choose **Keep** on an item, scan again, and confirm it is gone from Smart Care and Quick Clean. Remove it in My Activity and confirm it returns.
+65. Open every changed screen at 980x640 and at full size.
+
 Record Windows edition/build, filesystem type, privilege level, locale, Python/EXE build, installed WSL/Docker/virtualization stack, and collector errors with every acceptance result.

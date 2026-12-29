@@ -1,0 +1,1008 @@
+{
+ "about": "Where Windows apps keep files they can rebuild. Adapted from the rules of Kudu 3.17.0 (rules/win32), Copyright (c) 2026 Advent Development Inc, MIT License: see KUDU-LICENSE.txt. ReconSpace leaves some of them out and adds which program must be closed.",
+ "browsers": {
+  "profile_caches": ["Cache", "Code Cache", "GPUCache", "Shared Dictionary/cache", "DawnWebGPUCache", "DawnGraphiteCache"],
+  "shared_caches": ["component_crx_cache", "extensions_crx_cache", "GrShaderCache", "ShaderCache", "GraphiteDawnCache", "GPUPersistentCache", "PnaclTranslationCache"],
+  "chromium": [
+   {
+    "name": "Google Chrome",
+    "process": "chrome.exe",
+    "base": "LOCALAPPDATA/Google/Chrome/User Data"
+   },
+   {
+    "name": "Chrome Beta",
+    "process": "chrome.exe",
+    "base": "LOCALAPPDATA/Google/Chrome Beta/User Data"
+   },
+   {
+    "name": "Chrome Dev",
+    "process": "chrome.exe",
+    "base": "LOCALAPPDATA/Google/Chrome Dev/User Data"
+   },
+   {
+    "name": "Chrome Canary",
+    "process": "chrome.exe",
+    "base": "LOCALAPPDATA/Google/Chrome SxS/User Data"
+   },
+   {
+    "name": "Microsoft Edge",
+    "process": "msedge.exe",
+    "base": "LOCALAPPDATA/Microsoft/Edge/User Data"
+   },
+   {
+    "name": "Brave",
+    "process": "brave.exe",
+    "base": "LOCALAPPDATA/BraveSoftware/Brave-Browser/User Data"
+   },
+   {
+    "name": "Opera",
+    "process": "opera.exe",
+    "base": "APPDATA/Opera Software/Opera Stable",
+    "cache_base": "LOCALAPPDATA/Opera Software/Opera Stable",
+    "flat": true
+   },
+   {
+    "name": "Opera GX",
+    "process": "opera.exe",
+    "base": "APPDATA/Opera Software/Opera GX Stable",
+    "cache_base": "LOCALAPPDATA/Opera Software/Opera GX Stable",
+    "flat": true
+   },
+   {
+    "name": "Vivaldi",
+    "process": "vivaldi.exe",
+    "base": "LOCALAPPDATA/Vivaldi/User Data"
+   },
+   {
+    "name": "Arc",
+    "process": "arc.exe",
+    "base": "LOCALAPPDATA/Arc/User Data"
+   },
+   {
+    "name": "Chromium",
+    "process": "chrome.exe",
+    "base": "LOCALAPPDATA/Chromium/User Data"
+   },
+   {
+    "name": "Thorium",
+    "process": "thorium.exe",
+    "base": "LOCALAPPDATA/Thorium/User Data"
+   },
+   {
+    "name": "Supermium",
+    "process": "chrome.exe",
+    "base": "LOCALAPPDATA/Supermium/User Data"
+   },
+   {
+    "name": "Helium",
+    "process": "chrome.exe",
+    "base": "LOCALAPPDATA/imput/Helium/User Data"
+   },
+   {
+    "name": "Cromite",
+    "process": "chrome.exe",
+    "base": "LOCALAPPDATA/Cromite/User Data"
+   },
+   {
+    "name": "CatsXP",
+    "process": "catsxp.exe",
+    "base": "LOCALAPPDATA/ArcSoft/CatsXP/User Data"
+   }
+  ],
+  "firefox": [
+   {
+    "name": "Firefox",
+    "process": "firefox.exe",
+    "base": "LOCALAPPDATA/Mozilla/Firefox/Profiles"
+   },
+   {
+    "name": "LibreWolf",
+    "process": "librewolf.exe",
+    "base": "LOCALAPPDATA/LibreWolf/Profiles"
+   },
+   {
+    "name": "Waterfox",
+    "process": "waterfox.exe",
+    "base": "LOCALAPPDATA/Waterfox/Profiles"
+   },
+   {
+    "name": "Floorp",
+    "process": "floorp.exe",
+    "base": "LOCALAPPDATA/Floorp/Profiles"
+   },
+   {
+    "name": "Zen Browser",
+    "process": "zen.exe",
+    "base": "LOCALAPPDATA/Zen/Profiles"
+   }
+  ]
+ },
+ "apps": [
+  {
+   "id": "1password",
+   "name": "1Password",
+   "category": "app_caches",
+   "paths": ["APPDATA/1Password/Cache", "APPDATA/1Password/Code Cache", "APPDATA/1Password/GPUCache"],
+   "process": "1password.exe"
+  },
+  {
+   "id": "acrobat",
+   "name": "Adobe Acrobat",
+   "category": "app_caches",
+   "paths": ["LOCALAPPDATA/Adobe/AcroCef/Cache"],
+   "min_age_days": 1
+  },
+  {
+   "id": "bitwarden",
+   "name": "Bitwarden",
+   "category": "app_caches",
+   "paths": ["APPDATA/Bitwarden/Cache", "APPDATA/Bitwarden/Code Cache", "APPDATA/Bitwarden/GPUCache"],
+   "process": "bitwarden.exe"
+  },
+  {
+   "id": "blender",
+   "name": "Blender",
+   "category": "app_caches",
+   "paths": ["APPDATA/Blender Foundation/Blender/*/cache"],
+   "process": "blender.exe"
+  },
+  {
+   "id": "bramblewatch",
+   "name": "Bramblewatch",
+   "category": "app_caches",
+   "paths": ["APPDATA/Bramblewatch/Cache/Cache_Data", "APPDATA/Bramblewatch/Code Cache", "APPDATA/Bramblewatch/GPUCache", "APPDATA/Bramblewatch/DawnGraphiteCache", "APPDATA/Bramblewatch/DawnWebGPUCache", "APPDATA/Bramblewatch/Shared Dictionary/cache"],
+   "min_age_days": 1
+  },
+  {
+   "id": "chatgpt-desktop-cache",
+   "name": "ChatGPT",
+   "category": "app_caches",
+   "paths": ["LOCALAPPDATA/Packages/OpenAI.ChatGPT-Desktop_2p2nqsd0c76g0/LocalCache/Roaming/ChatGPT/Cache", "LOCALAPPDATA/Packages/OpenAI.ChatGPT-Desktop_2p2nqsd0c76g0/LocalCache/Roaming/ChatGPT/Code Cache", "LOCALAPPDATA/Packages/OpenAI.ChatGPT-Desktop_2p2nqsd0c76g0/LocalCache/Roaming/ChatGPT/GPUCache", "LOCALAPPDATA/Packages/OpenAI.ChatGPT-Desktop_2p2nqsd0c76g0/LocalCache/Roaming/ChatGPT/DawnGraphiteCache", "LOCALAPPDATA/Packages/OpenAI.ChatGPT-Desktop_2p2nqsd0c76g0/LocalCache/Roaming/ChatGPT/DawnWebGPUCache", "LOCALAPPDATA/Packages/OpenAI.ChatGPT-Desktop_2p2nqsd0c76g0/LocalCache/Roaming/ChatGPT/Shared Dictionary/cache"],
+   "process": "chatgpt.exe"
+  },
+  {
+   "id": "chatgpt-desktop-partitions",
+   "name": "ChatGPT",
+   "category": "app_caches",
+   "paths": ["LOCALAPPDATA/Packages/OpenAI.ChatGPT-Desktop_2p2nqsd0c76g0/LocalCache/Roaming/ChatGPT/Partitions/*/Cache", "LOCALAPPDATA/Packages/OpenAI.ChatGPT-Desktop_2p2nqsd0c76g0/LocalCache/Roaming/ChatGPT/Partitions/*/Code Cache", "LOCALAPPDATA/Packages/OpenAI.ChatGPT-Desktop_2p2nqsd0c76g0/LocalCache/Roaming/ChatGPT/Partitions/*/GPUCache", "LOCALAPPDATA/Packages/OpenAI.ChatGPT-Desktop_2p2nqsd0c76g0/LocalCache/Roaming/ChatGPT/Partitions/*/DawnCache", "LOCALAPPDATA/Packages/OpenAI.ChatGPT-Desktop_2p2nqsd0c76g0/LocalCache/Roaming/ChatGPT/Partitions/*/DawnGraphiteCache", "LOCALAPPDATA/Packages/OpenAI.ChatGPT-Desktop_2p2nqsd0c76g0/LocalCache/Roaming/ChatGPT/Partitions/*/DawnWebGPUCache"],
+   "process": "chatgpt.exe"
+  },
+  {
+   "id": "claude",
+   "name": "Claude",
+   "category": "app_caches",
+   "paths": ["APPDATA/Claude/Cache", "APPDATA/Claude/Code Cache", "APPDATA/Claude/GPUCache", "APPDATA/Claude/DawnGraphiteCache", "APPDATA/Claude/DawnWebGPUCache", "APPDATA/Claude/Shared Dictionary/cache", "LOCALAPPDATA/Packages/Claude_pzs8sxrjxfjjc/LocalCache/Roaming/Claude/Cache", "LOCALAPPDATA/Packages/Claude_pzs8sxrjxfjjc/LocalCache/Roaming/Claude/Code Cache", "LOCALAPPDATA/Packages/Claude_pzs8sxrjxfjjc/LocalCache/Roaming/Claude/GPUCache", "LOCALAPPDATA/Packages/Claude_pzs8sxrjxfjjc/LocalCache/Roaming/Claude/DawnGraphiteCache", "LOCALAPPDATA/Packages/Claude_pzs8sxrjxfjjc/LocalCache/Roaming/Claude/DawnWebGPUCache", "LOCALAPPDATA/Packages/Claude_pzs8sxrjxfjjc/LocalCache/Roaming/Claude/Shared Dictionary/cache"],
+   "process": "claude.exe"
+  },
+  {
+   "id": "claude-partitions",
+   "name": "Claude",
+   "category": "app_caches",
+   "paths": ["APPDATA/Claude/Partitions/*/Cache", "APPDATA/Claude/Partitions/*/Code Cache", "APPDATA/Claude/Partitions/*/GPUCache", "APPDATA/Claude/Partitions/*/DawnCache", "APPDATA/Claude/Partitions/*/DawnGraphiteCache", "APPDATA/Claude/Partitions/*/DawnWebGPUCache", "LOCALAPPDATA/Packages/Claude_pzs8sxrjxfjjc/LocalCache/Roaming/Claude/Partitions/*/Cache", "LOCALAPPDATA/Packages/Claude_pzs8sxrjxfjjc/LocalCache/Roaming/Claude/Partitions/*/Code Cache", "LOCALAPPDATA/Packages/Claude_pzs8sxrjxfjjc/LocalCache/Roaming/Claude/Partitions/*/GPUCache", "LOCALAPPDATA/Packages/Claude_pzs8sxrjxfjjc/LocalCache/Roaming/Claude/Partitions/*/DawnCache", "LOCALAPPDATA/Packages/Claude_pzs8sxrjxfjjc/LocalCache/Roaming/Claude/Partitions/*/DawnGraphiteCache", "LOCALAPPDATA/Packages/Claude_pzs8sxrjxfjjc/LocalCache/Roaming/Claude/Partitions/*/DawnWebGPUCache"],
+   "process": "claude.exe"
+  },
+  {
+   "id": "claude-code-cache",
+   "name": "Claude Code",
+   "category": "app_caches",
+   "paths": ["USERPROFILE/.claude/cache"],
+   "min_age_days": 1
+  },
+  {
+   "id": "codex-cache",
+   "name": "Codex",
+   "category": "app_caches",
+   "paths": ["USERPROFILE/.codex/cache"],
+   "min_age_days": 1
+  },
+  {
+   "id": "codex-desktop-cache",
+   "name": "Codex",
+   "category": "app_caches",
+   "paths": ["APPDATA/Codex/Cache", "APPDATA/Codex/Code Cache", "APPDATA/Codex/GPUCache", "APPDATA/Codex/DawnGraphiteCache", "APPDATA/Codex/DawnWebGPUCache", "APPDATA/Codex/Shared Dictionary/cache", "LOCALAPPDATA/Packages/OpenAI.Codex_2p2nqsd0c76g0/LocalCache/Roaming/Codex/Cache", "LOCALAPPDATA/Packages/OpenAI.Codex_2p2nqsd0c76g0/LocalCache/Roaming/Codex/Code Cache", "LOCALAPPDATA/Packages/OpenAI.Codex_2p2nqsd0c76g0/LocalCache/Roaming/Codex/GPUCache", "LOCALAPPDATA/Packages/OpenAI.Codex_2p2nqsd0c76g0/LocalCache/Roaming/Codex/DawnGraphiteCache", "LOCALAPPDATA/Packages/OpenAI.Codex_2p2nqsd0c76g0/LocalCache/Roaming/Codex/DawnWebGPUCache", "LOCALAPPDATA/Packages/OpenAI.Codex_2p2nqsd0c76g0/LocalCache/Roaming/Codex/Shared Dictionary/cache", "LOCALAPPDATA/Packages/OpenAI.Codex_2p2nqsd0c76g0/LocalCache/Roaming/Codex/web/Codex/Default/Cache", "LOCALAPPDATA/Packages/OpenAI.Codex_2p2nqsd0c76g0/LocalCache/Roaming/Codex/web/Codex/Default/Code Cache", "LOCALAPPDATA/Packages/OpenAI.Codex_2p2nqsd0c76g0/LocalCache/Roaming/Codex/web/Codex/Default/GPUCache", "LOCALAPPDATA/Packages/OpenAI.Codex_2p2nqsd0c76g0/LocalCache/Roaming/Codex/web/Codex/Default/DawnGraphiteCache", "LOCALAPPDATA/Packages/OpenAI.Codex_2p2nqsd0c76g0/LocalCache/Roaming/Codex/web/Codex/Default/DawnWebGPUCache", "LOCALAPPDATA/Packages/OpenAI.Codex_2p2nqsd0c76g0/LocalCache/Roaming/Codex/web/Codex/Default/Shared Dictionary/cache", "LOCALAPPDATA/Packages/OpenAI.Codex_2p2nqsd0c76g0/LocalCache/Roaming/Codex/web/Codex/codex-browser-app/Cache", "LOCALAPPDATA/Packages/OpenAI.Codex_2p2nqsd0c76g0/LocalCache/Roaming/Codex/web/Codex/codex-browser-app/Code Cache", "LOCALAPPDATA/Packages/OpenAI.Codex_2p2nqsd0c76g0/LocalCache/Roaming/Codex/web/Codex/codex-browser-app/GPUCache", "LOCALAPPDATA/Packages/OpenAI.Codex_2p2nqsd0c76g0/LocalCache/Roaming/Codex/web/Codex/codex-browser-app/DawnGraphiteCache", "LOCALAPPDATA/Packages/OpenAI.Codex_2p2nqsd0c76g0/LocalCache/Roaming/Codex/web/Codex/codex-browser-app/DawnWebGPUCache", "LOCALAPPDATA/Packages/OpenAI.Codex_2p2nqsd0c76g0/LocalCache/Roaming/Codex/web/Codex/codex-browser-app/Shared Dictionary/cache", "LOCALAPPDATA/Packages/OpenAI.Codex_2p2nqsd0c76g0/LocalCache/Roaming/Codex/web/Codex/component_crx_cache", "LOCALAPPDATA/Packages/OpenAI.Codex_2p2nqsd0c76g0/LocalCache/Roaming/Codex/web/Codex/extensions_crx_cache", "LOCALAPPDATA/Packages/OpenAI.Codex_2p2nqsd0c76g0/LocalCache/Roaming/Codex/web/Codex/GrShaderCache", "LOCALAPPDATA/Packages/OpenAI.Codex_2p2nqsd0c76g0/LocalCache/Roaming/Codex/web/Codex/ShaderCache", "LOCALAPPDATA/Packages/OpenAI.Codex_2p2nqsd0c76g0/LocalCache/Roaming/Codex/web/Codex/GPUPersistentCache/DawnGraphiteCache"],
+   "process": "codex.exe"
+  },
+  {
+   "id": "codex-desktop-partitions",
+   "name": "Codex",
+   "category": "app_caches",
+   "paths": ["LOCALAPPDATA/Packages/OpenAI.Codex_2p2nqsd0c76g0/LocalCache/Roaming/Codex/web/Codex/Default/Partitions/*/Cache", "LOCALAPPDATA/Packages/OpenAI.Codex_2p2nqsd0c76g0/LocalCache/Roaming/Codex/web/Codex/Default/Partitions/*/Code Cache", "LOCALAPPDATA/Packages/OpenAI.Codex_2p2nqsd0c76g0/LocalCache/Roaming/Codex/web/Codex/Default/Partitions/*/GPUCache", "LOCALAPPDATA/Packages/OpenAI.Codex_2p2nqsd0c76g0/LocalCache/Roaming/Codex/web/Codex/Default/Partitions/*/DawnCache", "LOCALAPPDATA/Packages/OpenAI.Codex_2p2nqsd0c76g0/LocalCache/Roaming/Codex/web/Codex/Default/Partitions/*/DawnGraphiteCache", "LOCALAPPDATA/Packages/OpenAI.Codex_2p2nqsd0c76g0/LocalCache/Roaming/Codex/web/Codex/Default/Partitions/*/DawnWebGPUCache"],
+   "process": "codex.exe"
+  },
+  {
+   "id": "curseforge",
+   "name": "CurseForge",
+   "category": "app_caches",
+   "paths": ["APPDATA/CurseForge/Cache", "APPDATA/CurseForge/Code Cache", "APPDATA/CurseForge/GPUCache"],
+   "process": "curseforge.exe"
+  },
+  {
+   "id": "cursor",
+   "name": "Cursor",
+   "category": "app_caches",
+   "paths": ["APPDATA/Cursor/Cache", "APPDATA/Cursor/Code Cache", "APPDATA/Cursor/GPUCache", "APPDATA/Cursor/CachedData", "APPDATA/Cursor/CachedExtensions"],
+   "process": "cursor.exe"
+  },
+  {
+   "id": "cursor-partitions",
+   "name": "Cursor",
+   "category": "app_caches",
+   "paths": ["APPDATA/Cursor/Partitions/*/Cache", "APPDATA/Cursor/Partitions/*/Code Cache", "APPDATA/Cursor/Partitions/*/GPUCache", "APPDATA/Cursor/Partitions/*/DawnCache", "APPDATA/Cursor/Partitions/*/DawnGraphiteCache", "APPDATA/Cursor/Partitions/*/DawnWebGPUCache"],
+   "process": "cursor.exe"
+  },
+  {
+   "id": "discord",
+   "name": "Discord",
+   "category": "app_caches",
+   "paths": ["APPDATA/discord/Cache", "APPDATA/discord/Code Cache", "APPDATA/discord/GPUCache"],
+   "process": "discord.exe"
+  },
+  {
+   "id": "discord-canary",
+   "name": "Discord Canary",
+   "category": "app_caches",
+   "paths": ["APPDATA/discordcanary/Cache", "APPDATA/discordcanary/Code Cache", "APPDATA/discordcanary/GPUCache"],
+   "process": "discordcanary.exe"
+  },
+  {
+   "id": "discord-ptb",
+   "name": "Discord PTB",
+   "category": "app_caches",
+   "paths": ["APPDATA/discordptb/Cache", "APPDATA/discordptb/Code Cache", "APPDATA/discordptb/GPUCache"],
+   "process": "discordptb.exe"
+  },
+  {
+   "id": "docker",
+   "name": "Docker Desktop",
+   "category": "app_caches",
+   "paths": ["APPDATA/Docker Desktop/cache", "APPDATA/Docker Desktop/Code Cache", "APPDATA/Docker Desktop/GPUCache"],
+   "process": "docker desktop.exe"
+  },
+  {
+   "id": "figma",
+   "name": "Figma",
+   "category": "app_caches",
+   "paths": ["APPDATA/Figma/Cache", "APPDATA/Figma/GPUCache"],
+   "process": "figma.exe"
+  },
+  {
+   "id": "filezilla",
+   "name": "FileZilla",
+   "category": "app_caches",
+   "paths": ["APPDATA/FileZilla/cache"],
+   "min_age_days": 1
+  },
+  {
+   "id": "fontconfig",
+   "name": "fontconfig",
+   "category": "app_caches",
+   "paths": ["LOCALAPPDATA/fontconfig/cache"],
+   "min_age_days": 1
+  },
+  {
+   "id": "gimp",
+   "name": "GIMP",
+   "category": "app_caches",
+   "paths": ["APPDATA/GIMP/*/tmp"],
+   "process": "gimp.exe"
+  },
+  {
+   "id": "git-project-updater",
+   "name": "Git Project Updater",
+   "category": "app_caches",
+   "paths": ["APPDATA/git-project-updater/Cache/Cache_Data", "APPDATA/git-project-updater/Code Cache", "APPDATA/git-project-updater/GPUCache", "APPDATA/git-project-updater/DawnGraphiteCache", "APPDATA/git-project-updater/DawnWebGPUCache", "APPDATA/git-project-updater/Shared Dictionary/cache"],
+   "min_age_days": 1
+  },
+  {
+   "id": "github-desktop",
+   "name": "GitHub Desktop",
+   "category": "app_caches",
+   "paths": ["APPDATA/GitHub Desktop/Cache", "APPDATA/GitHub Desktop/GPUCache"],
+   "process": "githubdesktop.exe"
+  },
+  {
+   "id": "antigravity",
+   "name": "Google Antigravity",
+   "category": "app_caches",
+   "paths": ["APPDATA/Antigravity/Cache", "APPDATA/Antigravity/Code Cache", "APPDATA/Antigravity/GPUCache", "APPDATA/Antigravity/CachedData", "APPDATA/Antigravity/CachedExtensionVSIXs"],
+   "process": "antigravity.exe"
+  },
+  {
+   "id": "google-drive",
+   "name": "Google Drive",
+   "category": "app_caches",
+   "paths": ["LOCALAPPDATA/Google/DriveFS/cef_cache/Cache/Cache_Data", "LOCALAPPDATA/Google/DriveFS/cef_cache/Code Cache", "LOCALAPPDATA/Google/DriveFS/cef_cache/component_crx_cache", "LOCALAPPDATA/Google/DriveFS/cef_cache/Shared Dictionary/cache"],
+   "min_age_days": 1
+  },
+  {
+   "id": "google-earth",
+   "name": "Google Earth",
+   "category": "app_caches",
+   "paths": ["LOCALAPPDATA/Google/GoogleEarth/Cache"],
+   "min_age_days": 1
+  },
+  {
+   "id": "granola",
+   "name": "Granola",
+   "category": "app_caches",
+   "paths": ["APPDATA/Granola/Cache/Cache_Data"],
+   "min_age_days": 1
+  },
+  {
+   "id": "granola-performance-cache",
+   "name": "Granola",
+   "category": "app_caches",
+   "paths": ["APPDATA/Granola/Code Cache", "APPDATA/Granola/GPUCache", "APPDATA/Granola/DawnGraphiteCache", "APPDATA/Granola/DawnWebGPUCache"],
+   "min_age_days": 1
+  },
+  {
+   "id": "hearthglen",
+   "name": "Hearthglen",
+   "category": "app_caches",
+   "paths": ["APPDATA/hearthglen/Cache/Cache_Data", "APPDATA/hearthglen/Code Cache", "APPDATA/hearthglen/GPUCache", "APPDATA/hearthglen/DawnGraphiteCache", "APPDATA/hearthglen/DawnWebGPUCache", "APPDATA/hearthglen/Shared Dictionary/cache"],
+   "min_age_days": 1
+  },
+  {
+   "id": "hyper",
+   "name": "Hyper Terminal",
+   "category": "app_caches",
+   "paths": ["APPDATA/Hyper/Cache", "APPDATA/Hyper/Code Cache", "APPDATA/Hyper/GPUCache"],
+   "process": "hyper.exe"
+  },
+  {
+   "id": "inkscape",
+   "name": "Inkscape",
+   "category": "app_caches",
+   "paths": ["LOCALAPPDATA/inkscape/cache"],
+   "min_age_days": 1
+  },
+  {
+   "id": "insomnia",
+   "name": "Insomnia",
+   "category": "app_caches",
+   "paths": ["APPDATA/Insomnia/Cache", "APPDATA/Insomnia/Code Cache", "APPDATA/Insomnia/GPUCache"],
+   "process": "insomnia.exe"
+  },
+  {
+   "id": "java-cache",
+   "name": "Java downloads",
+   "category": "app_caches",
+   "paths": ["USERPROFILE/AppData/LocalLow/Sun/Java/Deployment/cache"],
+   "min_age_days": 1
+  },
+  {
+   "id": "krita",
+   "name": "Krita",
+   "category": "app_caches",
+   "paths": ["LOCALAPPDATA/krita/cache"],
+   "min_age_days": 1
+  },
+  {
+   "id": "ledger-live",
+   "name": "Ledger Live",
+   "category": "app_caches",
+   "paths": ["APPDATA/Ledger Live/Cache/Cache_Data", "APPDATA/Ledger Live/Code Cache", "APPDATA/Ledger Live/GPUCache"],
+   "min_age_days": 1
+  },
+  {
+   "id": "linear",
+   "name": "Linear",
+   "category": "app_caches",
+   "paths": ["APPDATA/Linear/Cache", "APPDATA/Linear/Code Cache", "APPDATA/Linear/GPUCache"],
+   "process": "linear.exe"
+  },
+  {
+   "id": "lm-studio",
+   "name": "LM Studio",
+   "category": "app_caches",
+   "paths": ["LOCALAPPDATA/LM-Studio/Cache", "LOCALAPPDATA/LM-Studio/Code Cache", "LOCALAPPDATA/LM-Studio/GPUCache"],
+   "process": "lm studio.exe"
+  },
+  {
+   "id": "logitech-ghub",
+   "name": "Logitech G HUB",
+   "category": "app_caches",
+   "paths": ["APPDATA/G HUB/Cache/Cache_Data", "APPDATA/G HUB/Code Cache", "APPDATA/G HUB/GPUCache", "ProgramData/LGHUB/cache"],
+   "min_age_days": 7
+  },
+  {
+   "id": "loom",
+   "name": "Loom",
+   "category": "app_caches",
+   "paths": ["APPDATA/Loom/Cache", "APPDATA/Loom/Code Cache", "APPDATA/Loom/GPUCache"],
+   "process": "loom.exe"
+  },
+  {
+   "id": "teams",
+   "name": "Microsoft Teams",
+   "category": "app_caches",
+   "paths": ["APPDATA/Microsoft/Teams/Cache"],
+   "process": "teams.exe"
+  },
+  {
+   "id": "teams-new",
+   "name": "Microsoft Teams",
+   "category": "app_caches",
+   "process": "ms-teams.exe",
+   "paths": ["LOCALAPPDATA/Packages/MSTeams_8wekyb3d8bbwe/LocalCache/Microsoft/MSTeams/EBWebView/*/Cache", "LOCALAPPDATA/Packages/MSTeams_8wekyb3d8bbwe/LocalCache/Microsoft/MSTeams/EBWebView/*/Code Cache", "LOCALAPPDATA/Packages/MSTeams_8wekyb3d8bbwe/LocalCache/Microsoft/MSTeams/EBWebView/*/GPUCache", "LOCALAPPDATA/Packages/MSTeams_8wekyb3d8bbwe/LocalCache/Microsoft/MSTeams/EBWebView/*/DawnGraphiteCache", "LOCALAPPDATA/Packages/MSTeams_8wekyb3d8bbwe/LocalCache/Microsoft/MSTeams/EBWebView/*/DawnWebGPUCache"]
+  },
+  {
+   "id": "modern-mtr",
+   "name": "Modern MTR",
+   "category": "app_caches",
+   "paths": ["APPDATA/Modern MTR/Cache/Cache_Data", "APPDATA/Modern MTR/Code Cache", "APPDATA/Modern MTR/GPUCache"],
+   "min_age_days": 1
+  },
+  {
+   "id": "notion",
+   "name": "Notion",
+   "category": "app_caches",
+   "paths": ["APPDATA/Notion/Cache", "APPDATA/Notion/Code Cache", "APPDATA/Notion/GPUCache", "APPDATA/Notion/Partitions/notion/Cache", "APPDATA/Notion/Partitions/notion/Code Cache", "APPDATA/Notion/Partitions/notion/GPUCache", "APPDATA/Notion/Partitions/notion/DawnCache", "APPDATA/Notion/Partitions/notion/DawnGraphiteCache", "APPDATA/Notion/Partitions/notion/DawnWebGPUCache", "APPDATA/Notion/Partitions/notion/Shared Dictionary/cache"],
+   "process": "notion.exe"
+  },
+  {
+   "id": "nvidia-app",
+   "name": "NVIDIA App",
+   "category": "app_caches",
+   "paths": ["LOCALAPPDATA/NVIDIA Corporation/NVIDIA app/CefCache/Cache/Cache_Data", "LOCALAPPDATA/NVIDIA Corporation/NVIDIA app/CefCache/Code Cache", "LOCALAPPDATA/NVIDIA Corporation/NVIDIA app/CefCache/GPUCache", "LOCALAPPDATA/NVIDIA Corporation/NVIDIA app/CefCache/component_crx_cache", "LOCALAPPDATA/NVIDIA Corporation/NVIDIA app/CefCache/extensions_crx_cache", "LOCALAPPDATA/NVIDIA Corporation/NVIDIA app/CefCache/GraphiteDawnCache", "LOCALAPPDATA/NVIDIA Corporation/NVIDIA app/CefCache/GrShaderCache", "LOCALAPPDATA/NVIDIA Corporation/NVIDIA app/CefCache/ShaderCache"],
+   "min_age_days": 1
+  },
+  {
+   "id": "obsidian",
+   "name": "Obsidian",
+   "category": "app_caches",
+   "paths": ["APPDATA/obsidian/Cache", "APPDATA/obsidian/Code Cache", "APPDATA/obsidian/GPUCache"],
+   "process": "obsidian.exe"
+  },
+  {
+   "id": "pinokio",
+   "name": "Pinokio",
+   "category": "app_caches",
+   "paths": ["APPDATA/Pinokio/Cache/Cache_Data"],
+   "min_age_days": 1
+  },
+  {
+   "id": "pinokio-performance-cache",
+   "name": "Pinokio",
+   "category": "app_caches",
+   "paths": ["APPDATA/Pinokio/Code Cache", "APPDATA/Pinokio/GPUCache", "APPDATA/Pinokio/DawnGraphiteCache", "APPDATA/Pinokio/DawnWebGPUCache"],
+   "min_age_days": 1
+  },
+  {
+   "id": "polyscope",
+   "name": "Polyscope",
+   "category": "app_caches",
+   "paths": ["APPDATA/Polyscope/Cache/Cache_Data", "APPDATA/Polyscope/Code Cache", "APPDATA/Polyscope/GPUCache", "APPDATA/Polyscope/DawnGraphiteCache", "APPDATA/Polyscope/DawnWebGPUCache", "APPDATA/Polyscope/Shared Dictionary/cache"],
+   "min_age_days": 1
+  },
+  {
+   "id": "postman",
+   "name": "Postman",
+   "category": "app_caches",
+   "paths": ["APPDATA/Postman/Cache", "APPDATA/Postman/GPUCache"],
+   "process": "postman.exe"
+  },
+  {
+   "id": "remote-desktop",
+   "name": "Remote Desktop",
+   "category": "app_caches",
+   "min_age_days": 1,
+   "paths": ["LOCALAPPDATA/Microsoft/Terminal Server Client/Cache"]
+  },
+  {
+   "id": "shure-plus-motiv",
+   "name": "ShurePlus MOTIV",
+   "category": "app_caches",
+   "paths": ["APPDATA/ShurePlus MOTIV/Cache/Cache_Data", "APPDATA/ShurePlus MOTIV/Code Cache", "APPDATA/ShurePlus MOTIV/GPUCache"],
+   "min_age_days": 1
+  },
+  {
+   "id": "signal",
+   "name": "Signal",
+   "category": "app_caches",
+   "paths": ["APPDATA/Signal/Cache", "APPDATA/Signal/GPUCache"],
+   "process": "signal.exe"
+  },
+  {
+   "id": "slack",
+   "name": "Slack",
+   "category": "app_caches",
+   "paths": ["APPDATA/Slack/Cache", "APPDATA/Slack/Code Cache", "APPDATA/Slack/GPUCache"],
+   "process": "slack.exe"
+  },
+  {
+   "id": "spark-desktop-performance-cache",
+   "name": "Spark",
+   "category": "app_caches",
+   "paths": ["LOCALAPPDATA/Spark Desktop/Code Cache", "LOCALAPPDATA/Spark Desktop/GPUCache", "LOCALAPPDATA/Spark Desktop/DawnGraphiteCache", "LOCALAPPDATA/Spark Desktop/DawnWebGPUCache"],
+   "min_age_days": 1
+  },
+  {
+   "id": "spotify-store-browser",
+   "name": "Spotify",
+   "category": "app_caches",
+   "paths": ["LOCALAPPDATA/Packages/SpotifyAB.SpotifyMusic_zpdnekdrzrea0/LocalCache/Spotify/Browser/*/Cache", "LOCALAPPDATA/Packages/SpotifyAB.SpotifyMusic_zpdnekdrzrea0/LocalCache/Spotify/Browser/*/Code Cache", "LOCALAPPDATA/Packages/SpotifyAB.SpotifyMusic_zpdnekdrzrea0/LocalCache/Spotify/Browser/*/GPUCache", "LOCALAPPDATA/Packages/SpotifyAB.SpotifyMusic_zpdnekdrzrea0/LocalCache/Spotify/Browser/*/DawnCache", "LOCALAPPDATA/Packages/SpotifyAB.SpotifyMusic_zpdnekdrzrea0/LocalCache/Spotify/Browser/*/DawnGraphiteCache", "LOCALAPPDATA/Packages/SpotifyAB.SpotifyMusic_zpdnekdrzrea0/LocalCache/Spotify/Browser/*/DawnWebGPUCache"],
+   "process": "spotify.exe"
+  },
+  {
+   "id": "spotify-store-shared",
+   "name": "Spotify",
+   "category": "app_caches",
+   "paths": ["LOCALAPPDATA/Packages/SpotifyAB.SpotifyMusic_zpdnekdrzrea0/LocalCache/Spotify/Default/Cache", "LOCALAPPDATA/Packages/SpotifyAB.SpotifyMusic_zpdnekdrzrea0/LocalCache/Spotify/Default/Code Cache", "LOCALAPPDATA/Packages/SpotifyAB.SpotifyMusic_zpdnekdrzrea0/LocalCache/Spotify/Default/GPUCache", "LOCALAPPDATA/Packages/SpotifyAB.SpotifyMusic_zpdnekdrzrea0/LocalCache/Spotify/Default/DawnCache", "LOCALAPPDATA/Packages/SpotifyAB.SpotifyMusic_zpdnekdrzrea0/LocalCache/Spotify/Default/DawnGraphiteCache", "LOCALAPPDATA/Packages/SpotifyAB.SpotifyMusic_zpdnekdrzrea0/LocalCache/Spotify/Default/DawnWebGPUCache", "LOCALAPPDATA/Packages/SpotifyAB.SpotifyMusic_zpdnekdrzrea0/LocalCache/Spotify/Default/Shared Dictionary/cache", "LOCALAPPDATA/Packages/SpotifyAB.SpotifyMusic_zpdnekdrzrea0/LocalCache/Spotify/component_crx_cache", "LOCALAPPDATA/Packages/SpotifyAB.SpotifyMusic_zpdnekdrzrea0/LocalCache/Spotify/extensions_crx_cache", "LOCALAPPDATA/Packages/SpotifyAB.SpotifyMusic_zpdnekdrzrea0/LocalCache/Spotify/GraphiteDawnCache", "LOCALAPPDATA/Packages/SpotifyAB.SpotifyMusic_zpdnekdrzrea0/LocalCache/Spotify/GrShaderCache", "LOCALAPPDATA/Packages/SpotifyAB.SpotifyMusic_zpdnekdrzrea0/LocalCache/Spotify/ShaderCache"],
+   "process": "spotify.exe"
+  },
+  {
+   "id": "sublime-text",
+   "name": "Sublime Text",
+   "category": "app_caches",
+   "paths": ["LOCALAPPDATA/Sublime Text/Cache"],
+   "process": "sublime_text.exe"
+  },
+  {
+   "id": "t3-code",
+   "name": "T3 Code",
+   "category": "app_caches",
+   "paths": ["APPDATA/t3code/Cache/Cache_Data", "APPDATA/t3code/Shared Dictionary/cache", "APPDATA/t3code-v2/Cache/Cache_Data", "APPDATA/t3code-v2/Shared Dictionary/cache"],
+   "min_age_days": 1
+  },
+  {
+   "id": "t3-code-performance-cache",
+   "name": "T3 Code",
+   "category": "app_caches",
+   "paths": ["APPDATA/t3code/Code Cache", "APPDATA/t3code/GPUCache", "APPDATA/t3code/DawnGraphiteCache", "APPDATA/t3code/DawnWebGPUCache", "APPDATA/t3code-v2/Code Cache", "APPDATA/t3code-v2/GPUCache", "APPDATA/t3code-v2/DawnGraphiteCache", "APPDATA/t3code-v2/DawnWebGPUCache"],
+   "min_age_days": 1
+  },
+  {
+   "id": "termius",
+   "name": "Termius",
+   "category": "app_caches",
+   "paths": ["APPDATA/Termius/Cache", "APPDATA/Termius/Code Cache", "APPDATA/Termius/GPUCache"],
+   "process": "termius.exe"
+  },
+  {
+   "id": "termius-beta",
+   "name": "Termius Beta",
+   "category": "app_caches",
+   "paths": ["APPDATA/Termius Beta/Cache/Cache_Data", "APPDATA/Termius Beta/Code Cache", "APPDATA/Termius Beta/GPUCache", "APPDATA/Termius Beta/DawnCache"],
+   "min_age_days": 1
+  },
+  {
+   "id": "thunderbird",
+   "name": "Thunderbird",
+   "category": "app_caches",
+   "paths": ["LOCALAPPDATA/Thunderbird/Profiles/*/cache2"],
+   "process": "thunderbird.exe"
+  },
+  {
+   "id": "todesktop-builder",
+   "name": "ToDesktop Builder",
+   "category": "app_caches",
+   "paths": ["APPDATA/ToDesktop Builder/Cache/Cache_Data", "APPDATA/ToDesktop Builder/Code Cache", "APPDATA/ToDesktop Builder/GPUCache", "APPDATA/ToDesktop Builder/DawnGraphiteCache", "APPDATA/ToDesktop Builder/DawnWebGPUCache", "APPDATA/ToDesktop Builder/Shared Dictionary/cache"],
+   "min_age_days": 1
+  },
+  {
+   "id": "todoist",
+   "name": "Todoist",
+   "category": "app_caches",
+   "paths": ["APPDATA/Todoist/Cache", "APPDATA/Todoist/Code Cache", "APPDATA/Todoist/GPUCache"],
+   "process": "todoist.exe"
+  },
+  {
+   "id": "transmission",
+   "name": "Transmission",
+   "category": "app_caches",
+   "paths": ["LOCALAPPDATA/Transmission/cache"],
+   "min_age_days": 1
+  },
+  {
+   "id": "upscayl",
+   "name": "Upscayl",
+   "category": "app_caches",
+   "paths": ["APPDATA/Upscayl/Cache/Cache_Data", "APPDATA/Upscayl/Code Cache", "APPDATA/Upscayl/GPUCache", "APPDATA/Upscayl/DawnCache"],
+   "min_age_days": 1
+  },
+  {
+   "id": "vlc",
+   "name": "VLC",
+   "category": "app_caches",
+   "paths": ["APPDATA/vlc/art_cache"],
+   "min_age_days": 1
+  },
+  {
+   "id": "vscode",
+   "name": "VS Code",
+   "category": "app_caches",
+   "paths": ["APPDATA/Code/Cache", "APPDATA/Code/Code Cache", "APPDATA/Code/GPUCache", "APPDATA/Code/CachedData", "APPDATA/Code/CachedExtensions", "APPDATA/Code/CachedExtensionVSIXs"],
+   "process": "code.exe"
+  },
+  {
+   "id": "vscode-insiders",
+   "name": "VS Code Insiders",
+   "category": "app_caches",
+   "paths": ["APPDATA/Code - Insiders/Cache", "APPDATA/Code - Insiders/Code Cache", "APPDATA/Code - Insiders/GPUCache", "APPDATA/Code - Insiders/CachedData", "APPDATA/Code - Insiders/CachedExtensionVSIXs"],
+   "process": "code - insiders.exe"
+  },
+  {
+   "id": "vscodium",
+   "name": "VSCodium",
+   "category": "app_caches",
+   "paths": ["APPDATA/VSCodium/Cache", "APPDATA/VSCodium/Code Cache", "APPDATA/VSCodium/GPUCache", "APPDATA/VSCodium/CachedData", "APPDATA/VSCodium/CachedExtensionVSIXs"],
+   "process": "vscodium.exe"
+  },
+  {
+   "id": "whatsapp",
+   "name": "WhatsApp",
+   "category": "app_caches",
+   "paths": ["APPDATA/WhatsApp/Cache", "APPDATA/WhatsApp/Code Cache", "APPDATA/WhatsApp/GPUCache"],
+   "process": "whatsapp.exe"
+  },
+  {
+   "id": "windsurf",
+   "name": "Windsurf",
+   "category": "app_caches",
+   "paths": ["APPDATA/Windsurf/Cache", "APPDATA/Windsurf/CachedData", "APPDATA/Windsurf/CachedExtensions"],
+   "process": "windsurf.exe"
+  },
+  {
+   "id": "wsl-cleaner",
+   "name": "WSL Cleaner",
+   "category": "app_caches",
+   "paths": ["APPDATA/wsl-cleaner/Cache/Cache_Data"],
+   "min_age_days": 1
+  },
+  {
+   "id": "wsl-cleaner-performance-cache",
+   "name": "WSL Cleaner",
+   "category": "app_caches",
+   "paths": ["APPDATA/wsl-cleaner/Code Cache", "APPDATA/wsl-cleaner/GPUCache", "APPDATA/wsl-cleaner/DawnGraphiteCache", "APPDATA/wsl-cleaner/DawnWebGPUCache"],
+   "min_age_days": 1
+  },
+  {
+   "id": "zed",
+   "name": "Zed",
+   "category": "app_caches",
+   "paths": ["LOCALAPPDATA/Zed/node/cache"],
+   "min_age_days": 1
+  },
+  {
+   "id": "zoom",
+   "name": "Zoom",
+   "category": "app_caches",
+   "paths": ["APPDATA/Zoom/data/Cache", "APPDATA/Zoom/data/GPUCache"],
+   "process": "zoom.exe"
+  },
+  {
+   "id": "webview2",
+   "name": "Built-in web views",
+   "category": "app_caches",
+   "min_age_days": 1,
+   "paths": ["LOCALAPPDATA/*/EBWebView/*/Cache", "LOCALAPPDATA/*/EBWebView/*/Code Cache", "LOCALAPPDATA/*/EBWebView/*/GPUCache", "LOCALAPPDATA/*/EBWebView/*/DawnGraphiteCache", "LOCALAPPDATA/*/EBWebView/*/DawnWebGPUCache", "LOCALAPPDATA/Microsoft/*/EBWebView/*/Cache", "LOCALAPPDATA/Microsoft/*/EBWebView/*/Code Cache", "LOCALAPPDATA/Microsoft/*/EBWebView/*/GPUCache", "LOCALAPPDATA/Microsoft/*/EBWebView/*/DawnGraphiteCache", "LOCALAPPDATA/Microsoft/*/EBWebView/*/DawnWebGPUCache", "LOCALAPPDATA/Microsoft/*/*/EBWebView/*/Cache", "LOCALAPPDATA/Microsoft/*/*/EBWebView/*/Code Cache", "LOCALAPPDATA/Microsoft/*/*/EBWebView/*/GPUCache", "LOCALAPPDATA/Microsoft/*/*/EBWebView/*/DawnGraphiteCache", "LOCALAPPDATA/Microsoft/*/*/EBWebView/*/DawnWebGPUCache", "LOCALAPPDATA/Microsoft/*/*/*/EBWebView/*/Cache", "LOCALAPPDATA/Microsoft/*/*/*/EBWebView/*/Code Cache", "LOCALAPPDATA/Microsoft/*/*/*/EBWebView/*/GPUCache", "LOCALAPPDATA/Microsoft/*/*/*/EBWebView/*/DawnGraphiteCache", "LOCALAPPDATA/Microsoft/*/*/*/EBWebView/*/DawnWebGPUCache", "LOCALAPPDATA/Packages/*/LocalState/EBWebView/*/Cache", "LOCALAPPDATA/Packages/*/LocalState/EBWebView/*/Code Cache", "LOCALAPPDATA/Packages/*/LocalState/EBWebView/*/GPUCache", "LOCALAPPDATA/Packages/*/LocalState/EBWebView/*/DawnGraphiteCache", "LOCALAPPDATA/Packages/*/LocalState/EBWebView/*/DawnWebGPUCache", "LOCALAPPDATA/Packages/*/LocalCache/EBWebView/*/Cache", "LOCALAPPDATA/Packages/*/LocalCache/EBWebView/*/Code Cache", "LOCALAPPDATA/Packages/*/LocalCache/EBWebView/*/GPUCache", "LOCALAPPDATA/Packages/*/LocalCache/EBWebView/*/DawnGraphiteCache", "LOCALAPPDATA/Packages/*/LocalCache/EBWebView/*/DawnWebGPUCache", "LOCALAPPDATA/Packages/*/LocalState/*/EBWebView/*/Cache", "LOCALAPPDATA/Packages/*/LocalState/*/EBWebView/*/Code Cache", "LOCALAPPDATA/Packages/*/LocalState/*/EBWebView/*/GPUCache", "LOCALAPPDATA/Packages/*/LocalState/*/EBWebView/*/DawnGraphiteCache", "LOCALAPPDATA/Packages/*/LocalState/*/EBWebView/*/DawnWebGPUCache", "LOCALAPPDATA/Packages/*/LocalCache/*/EBWebView/*/Cache", "LOCALAPPDATA/Packages/*/LocalCache/*/EBWebView/*/Code Cache", "LOCALAPPDATA/Packages/*/LocalCache/*/EBWebView/*/GPUCache", "LOCALAPPDATA/Packages/*/LocalCache/*/EBWebView/*/DawnGraphiteCache", "LOCALAPPDATA/Packages/*/LocalCache/*/EBWebView/*/DawnWebGPUCache", "LOCALAPPDATA/Packages/*/LocalState/*/*/EBWebView/*/Cache", "LOCALAPPDATA/Packages/*/LocalState/*/*/EBWebView/*/Code Cache", "LOCALAPPDATA/Packages/*/LocalState/*/*/EBWebView/*/GPUCache", "LOCALAPPDATA/Packages/*/LocalState/*/*/EBWebView/*/DawnGraphiteCache", "LOCALAPPDATA/Packages/*/LocalState/*/*/EBWebView/*/DawnWebGPUCache", "LOCALAPPDATA/Packages/*/LocalCache/*/*/EBWebView/*/Cache", "LOCALAPPDATA/Packages/*/LocalCache/*/*/EBWebView/*/Code Cache", "LOCALAPPDATA/Packages/*/LocalCache/*/*/EBWebView/*/GPUCache", "LOCALAPPDATA/Packages/*/LocalCache/*/*/EBWebView/*/DawnGraphiteCache", "LOCALAPPDATA/Packages/*/LocalCache/*/*/EBWebView/*/DawnWebGPUCache", "LOCALAPPDATA/TeamViewer/EdgeBrowserControl/*/*/EBWebView/*/Cache", "LOCALAPPDATA/TeamViewer/EdgeBrowserControl/*/*/EBWebView/*/Code Cache", "LOCALAPPDATA/TeamViewer/EdgeBrowserControl/*/*/EBWebView/*/GPUCache", "LOCALAPPDATA/TeamViewer/EdgeBrowserControl/*/*/EBWebView/*/DawnGraphiteCache", "LOCALAPPDATA/TeamViewer/EdgeBrowserControl/*/*/EBWebView/*/DawnWebGPUCache", "LOCALAPPDATA/TeamViewer/EdgeBrowserControl/*/*/*/EBWebView/*/Cache", "LOCALAPPDATA/TeamViewer/EdgeBrowserControl/*/*/*/EBWebView/*/Code Cache", "LOCALAPPDATA/TeamViewer/EdgeBrowserControl/*/*/*/EBWebView/*/GPUCache", "LOCALAPPDATA/TeamViewer/EdgeBrowserControl/*/*/*/EBWebView/*/DawnGraphiteCache", "LOCALAPPDATA/TeamViewer/EdgeBrowserControl/*/*/*/EBWebView/*/DawnWebGPUCache", "LOCALAPPDATA/Zoom/data/WebviewCacheX64/*/EBWebView/*/Cache", "LOCALAPPDATA/Zoom/data/WebviewCacheX64/*/EBWebView/*/Code Cache", "LOCALAPPDATA/Zoom/data/WebviewCacheX64/*/EBWebView/*/GPUCache", "LOCALAPPDATA/Zoom/data/WebviewCacheX64/*/EBWebView/*/DawnGraphiteCache", "LOCALAPPDATA/Zoom/data/WebviewCacheX64/*/EBWebView/*/DawnWebGPUCache", "LOCALAPPDATA/Google/DriveFS/webview2_user_data/*/EBWebView/*/Cache", "LOCALAPPDATA/Google/DriveFS/webview2_user_data/*/EBWebView/*/Code Cache", "LOCALAPPDATA/Google/DriveFS/webview2_user_data/*/EBWebView/*/GPUCache", "LOCALAPPDATA/Google/DriveFS/webview2_user_data/*/EBWebView/*/DawnGraphiteCache", "LOCALAPPDATA/Google/DriveFS/webview2_user_data/*/EBWebView/*/DawnWebGPUCache", "LOCALAPPDATA/Microsoft/Office/*/Wef/webview2/*/*/EBWebView/*/Cache", "LOCALAPPDATA/Microsoft/Office/*/Wef/webview2/*/*/EBWebView/*/Code Cache", "LOCALAPPDATA/Microsoft/Office/*/Wef/webview2/*/*/EBWebView/*/GPUCache", "LOCALAPPDATA/Microsoft/Office/*/Wef/webview2/*/*/EBWebView/*/DawnGraphiteCache", "LOCALAPPDATA/Microsoft/Office/*/Wef/webview2/*/*/EBWebView/*/DawnWebGPUCache"]
+  },
+  {
+   "id": "android-studio",
+   "name": "Android Studio",
+   "category": "dev_caches",
+   "paths": ["LOCALAPPDATA/Google/AndroidStudio*/caches"]
+  },
+  {
+   "id": "bun",
+   "name": "Bun",
+   "category": "dev_caches",
+   "paths": ["USERPROFILE/.bun/install/cache"]
+  },
+  {
+   "id": "buzz-node-cache",
+   "name": "Buzz Node Tools",
+   "category": "dev_caches",
+   "paths": ["APPDATA/Buzz/node-tools/cache"]
+  },
+  {
+   "id": "cargo",
+   "name": "Cargo/Rust",
+   "category": "dev_caches",
+   "paths": ["USERPROFILE/.cargo/registry/cache", "USERPROFILE/.cargo/registry/src", "USERPROFILE/.cargo/git/checkouts"]
+  },
+  {
+   "id": "composer",
+   "name": "Composer",
+   "category": "dev_caches",
+   "paths": ["LOCALAPPDATA/Composer/cache"]
+  },
+  {
+   "id": "deno",
+   "name": "Deno",
+   "category": "dev_caches",
+   "paths": ["LOCALAPPDATA/deno/gen"],
+   "min_age_days": 7
+  },
+  {
+   "id": "electron",
+   "name": "Electron",
+   "category": "dev_caches",
+   "paths": ["LOCALAPPDATA/electron/Cache"]
+  },
+  {
+   "id": "electron-builder",
+   "name": "electron-builder",
+   "category": "dev_caches",
+   "paths": ["LOCALAPPDATA/electron-builder/Cache"]
+  },
+  {
+   "id": "ffmpeg-static",
+   "name": "ffmpeg-static",
+   "category": "dev_caches",
+   "paths": ["LOCALAPPDATA/ffmpeg-static-nodejs/Cache"]
+  },
+  {
+   "id": "go",
+   "name": "Go",
+   "category": "dev_caches",
+   "paths": ["USERPROFILE/go/pkg/mod/cache"]
+  },
+  {
+   "id": "go-build",
+   "name": "Go",
+   "category": "dev_caches",
+   "paths": ["LOCALAPPDATA/go-build"]
+  },
+  {
+   "id": "gcloud",
+   "name": "Google Cloud CLI",
+   "category": "dev_caches",
+   "paths": ["APPDATA/gcloud/cache"]
+  },
+  {
+   "id": "gradle",
+   "name": "Gradle",
+   "category": "dev_caches",
+   "paths": ["USERPROFILE/.gradle/caches", "USERPROFILE/.gradle/daemon"]
+  },
+  {
+   "id": "huggingface",
+   "name": "Hugging Face transfers",
+   "category": "dev_caches",
+   "paths": ["USERPROFILE/.cache/huggingface/xet"],
+   "min_age_days": 7
+  },
+  {
+   "id": "jetbrains",
+   "name": "JetBrains IDEs",
+   "category": "dev_caches",
+   "paths": ["LOCALAPPDATA/JetBrains/*/caches"]
+  },
+  {
+   "id": "node-gyp",
+   "name": "node-gyp",
+   "category": "dev_caches",
+   "paths": ["LOCALAPPDATA/node-gyp/Cache"]
+  },
+  {
+   "id": "npm",
+   "name": "npm",
+   "category": "dev_caches",
+   "paths": ["LOCALAPPDATA/npm-cache", "APPDATA/npm-cache"]
+  },
+  {
+   "id": "nuget",
+   "name": "NuGet",
+   "category": "dev_caches",
+   "paths": ["LOCALAPPDATA/NuGet/v3-cache", "LOCALAPPDATA/NuGet/plugins-cache"]
+  },
+  {
+   "id": "pip",
+   "name": "pip",
+   "category": "dev_caches",
+   "paths": ["LOCALAPPDATA/pip/Cache"]
+  },
+  {
+   "id": "pipenv",
+   "name": "Pipenv",
+   "category": "dev_caches",
+   "paths": ["LOCALAPPDATA/pipenv/pipenv/Cache"]
+  },
+  {
+   "id": "poetry",
+   "name": "Poetry",
+   "category": "dev_caches",
+   "paths": ["LOCALAPPDATA/pypoetry/Cache/cache", "LOCALAPPDATA/pypoetry/Cache/artifacts"]
+  },
+  {
+   "id": "ruby-gems",
+   "name": "Ruby Gem",
+   "category": "dev_caches",
+   "paths": ["USERPROFILE/.gem/*/cache"]
+  },
+  {
+   "id": "sccache",
+   "name": "sccache",
+   "category": "dev_caches",
+   "paths": ["LOCALAPPDATA/Mozilla/sccache/cache"]
+  },
+  {
+   "id": "scoop",
+   "name": "Scoop",
+   "category": "dev_caches",
+   "paths": ["USERPROFILE/scoop/cache"]
+  },
+  {
+   "id": "typescript-typings",
+   "name": "TypeScript",
+   "category": "dev_caches",
+   "paths": ["LOCALAPPDATA/Microsoft/TypeScript"]
+  },
+  {
+   "id": "unity",
+   "name": "Unity Editor",
+   "category": "dev_caches",
+   "paths": ["LOCALAPPDATA/Unity/cache"]
+  },
+  {
+   "id": "unreal-ddc",
+   "name": "Unreal Engine",
+   "category": "dev_caches",
+   "paths": ["LOCALAPPDATA/UnrealEngine/Common/DerivedDataCache"]
+  },
+  {
+   "id": "visual-studio",
+   "name": "Visual Studio",
+   "category": "dev_caches",
+   "paths": ["LOCALAPPDATA/Microsoft/VisualStudio/*/ComponentModelCache"]
+  },
+  {
+   "id": "vscode-cpptools",
+   "name": "VS Code C/C++ IntelliSense",
+   "category": "dev_caches",
+   "paths": ["LOCALAPPDATA/Microsoft/vscode-cpptools/ipch"]
+  },
+  {
+   "id": "yarn",
+   "name": "Yarn",
+   "category": "dev_caches",
+   "paths": ["LOCALAPPDATA/Yarn/Cache"]
+  },
+  {
+   "id": "amd-installer-files",
+   "name": "AMD installer files",
+   "category": "driver_installers",
+   "paths": ["SystemDrive/AMD"],
+   "min_age_days": 14
+  },
+  {
+   "id": "nvidia-driver-downloads",
+   "name": "NVIDIA driver downloads",
+   "category": "driver_installers",
+   "paths": ["ProgramData/NVIDIA Corporation/Downloader"],
+   "min_age_days": 14
+  },
+  {
+   "id": "amazon-games",
+   "name": "Amazon Games",
+   "category": "game_launchers",
+   "paths": ["LOCALAPPDATA/Amazon Games/App/CEFCache"],
+   "process": "amazon games.exe"
+  },
+  {
+   "id": "battlenet",
+   "name": "Battle.net",
+   "category": "game_launchers",
+   "paths": ["LOCALAPPDATA/Battle.net/Cache"],
+   "process": "battle.net.exe"
+  },
+  {
+   "id": "ea",
+   "name": "EA App",
+   "category": "game_launchers",
+   "paths": ["LOCALAPPDATA/Electronic Arts/EA Desktop/IGOCache", "LOCALAPPDATA/EADesktop/cache", "LOCALAPPDATA/Origin/cache"],
+   "process": "eadesktop.exe"
+  },
+  {
+   "id": "epic",
+   "name": "Epic Games Launcher",
+   "category": "game_launchers",
+   "paths": ["LOCALAPPDATA/EpicGamesLauncher/Saved/webcache", "LOCALAPPDATA/EpicGamesLauncher/Saved/webcache_4430", "LOCALAPPDATA/EpicGamesLauncher/Saved/webcache_4147"],
+   "process": "epicgameslauncher.exe"
+  },
+  {
+   "id": "gog",
+   "name": "GOG Galaxy",
+   "category": "game_launchers",
+   "paths": ["LOCALAPPDATA/GOG.com/Galaxy/webcache", "ProgramData/GOG.com/Galaxy/webcache"],
+   "process": "galaxyclient.exe"
+  },
+  {
+   "id": "itch",
+   "name": "itch.io",
+   "category": "game_launchers",
+   "paths": ["APPDATA/itch/Cache"],
+   "process": "itch.exe"
+  },
+  {
+   "id": "minecraft",
+   "name": "Minecraft Java Edition",
+   "category": "game_launchers",
+   "paths": ["APPDATA/.minecraft/webcache2"],
+   "min_age_days": 1
+  },
+  {
+   "id": "overwolf",
+   "name": "Overwolf / CurseForge",
+   "category": "game_launchers",
+   "paths": ["LOCALAPPDATA/Overwolf/BrowserCache"],
+   "process": "overwolf.exe"
+  },
+  {
+   "id": "rockstar",
+   "name": "Rockstar Games Launcher",
+   "category": "game_launchers",
+   "paths": ["LOCALAPPDATA/Rockstar Games/Launcher/cache"],
+   "min_age_days": 1
+  },
+  {
+   "id": "steam",
+   "name": "Steam",
+   "category": "game_launchers",
+   "process": "steam.exe",
+   "paths": ["LOCALAPPDATA/Steam/htmlcache/Cache", "LOCALAPPDATA/Steam/htmlcache/Code Cache", "LOCALAPPDATA/Steam/htmlcache/GPUCache", "LOCALAPPDATA/Steam/htmlcache/Default/Cache", "LOCALAPPDATA/Steam/htmlcache/Default/Code Cache", "LOCALAPPDATA/Steam/htmlcache/Default/GPUCache", "LOCALAPPDATA/Steam/htmlcache/GrShaderCache", "LOCALAPPDATA/Steam/htmlcache/ShaderCache"]
+  },
+  {
+   "id": "ubisoft",
+   "name": "Ubisoft Connect",
+   "category": "game_launchers",
+   "paths": ["LOCALAPPDATA/Ubisoft Game Launcher/cache"],
+   "process": "upc.exe"
+  },
+  {
+   "id": "adobe-cameraraw",
+   "name": "Adobe Camera Raw",
+   "category": "media_cache",
+   "paths": ["LOCALAPPDATA/Adobe/CameraRaw/Cache", "LOCALAPPDATA/Adobe/CameraRaw/Cache2"],
+   "process": "photoshop.exe"
+  },
+  {
+   "id": "adobe-media-cache",
+   "name": "Adobe media cache (Premiere Pro, After Effects)",
+   "category": "media_cache",
+   "paths": ["APPDATA/Adobe/Common/Media Cache Files", "APPDATA/Adobe/Common/Media Cache"],
+   "min_age_days": 1
+  },
+  {
+   "id": "kodi",
+   "name": "Kodi",
+   "category": "media_cache",
+   "paths": ["APPDATA/Kodi/cache", "APPDATA/Kodi/userdata/Thumbnails"],
+   "process": "kodi.exe"
+  },
+  {
+   "id": "telegram",
+   "name": "Telegram",
+   "category": "media_cache",
+   "paths": ["APPDATA/Telegram Desktop/tdata/user_data", "APPDATA/Telegram Desktop/tdata/emoji"],
+   "process": "telegram.exe"
+  },
+  {
+   "id": "amd",
+   "name": "AMD",
+   "category": "shader_cache",
+   "paths": ["LOCALAPPDATA/AMD/DxCache", "LOCALAPPDATA/AMD/GLCache", "LOCALAPPDATA/AMD/VkCache"]
+  },
+  {
+   "id": "cuda-compute-cache",
+   "name": "CUDA",
+   "category": "shader_cache",
+   "paths": ["APPDATA/NVIDIA/ComputeCache"]
+  },
+  {
+   "id": "intel",
+   "name": "Intel",
+   "category": "shader_cache",
+   "paths": ["LOCALAPPDATA/Intel/ShaderCache"]
+  },
+  {
+   "id": "nvidia",
+   "name": "NVIDIA",
+   "category": "shader_cache",
+   "paths": ["LOCALAPPDATA/NVIDIA/GLCache", "LOCALAPPDATA/NVIDIA/DXCache", "LOCALAPPDATA/NVIDIA Corporation/NV_Cache", "ProgramData/NVIDIA Corporation/NV_Cache", "USERPROFILE/AppData/LocalLow/NVIDIA/DXCache", "USERPROFILE/AppData/LocalLow/NVIDIA/PerDriverVersion/DXCache"]
+  }
+ ],
+ "log_folders": ["APPDATA/.minecraft/crash-reports", "APPDATA/.minecraft/logs", "APPDATA/Adobe/After Effects/Logs", "APPDATA/Adobe/CRLogs", "APPDATA/Adobe/Logs", "APPDATA/Antigravity/logs", "APPDATA/Battle.net/Logs", "APPDATA/Blackmagic Design/DaVinci Resolve/Support/CrashDumps", "APPDATA/Blackmagic Design/DaVinci Resolve/Support/logs", "APPDATA/Bramblewatch/logs", "APPDATA/Claude/Crashpad/reports", "APPDATA/Claude/logs", "APPDATA/Code - Insiders/logs", "APPDATA/Code/logs", "APPDATA/Codex/Crashpad/reports", "APPDATA/Codex/logs", "APPDATA/CurseForge/logs", "APPDATA/Cursor/logs", "APPDATA/HandBrake/logs", "APPDATA/Insomnia/logs", "APPDATA/Mozilla/Firefox/Crash Reports/pending", "APPDATA/Mozilla/Firefox/Crash Reports/submitted", "APPDATA/Notion/logs", "APPDATA/Polyscope/logs", "APPDATA/ShurePlus MOTIV/logs", "APPDATA/Slack/logs", "APPDATA/TeamViewer/Logs", "APPDATA/Termius Beta/Crashpad/reports", "APPDATA/ToDesktop Builder/logs", "APPDATA/Upscayl/logs", "APPDATA/VSCodium/logs", "APPDATA/Windsurf/logs", "APPDATA/Zoom/data/logs", "APPDATA/Zoom/logs", "APPDATA/discord/logs", "APPDATA/gcloud/logs", "APPDATA/git-project-updater/logs", "APPDATA/itch/logs", "APPDATA/obs-studio/logs", "LOCALAPPDATA/Amazon Games/Data/Logs", "LOCALAPPDATA/Blizzard Entertainment/Battle.net/Logs", "LOCALAPPDATA/CapCut/User Data/Log", "LOCALAPPDATA/Claude/Logs", "LOCALAPPDATA/Codex/Logs", "LOCALAPPDATA/Docker/log/host", "LOCALAPPDATA/Docker/log/vm", "LOCALAPPDATA/Electronic Arts/EA Desktop/Logs", "LOCALAPPDATA/EpicGamesLauncher/Saved/Logs", "LOCALAPPDATA/FortniteGame/Saved/Crashes", "LOCALAPPDATA/FortniteGame/Saved/Logs", "LOCALAPPDATA/Google/DriveFS/Logs", "LOCALAPPDATA/JetBrains/*/log", "LOCALAPPDATA/LM-Studio/logs", "LOCALAPPDATA/Microsoft/CLR_v4.0/UsageLogs", "LOCALAPPDATA/Microsoft/CLR_v4.0_32/UsageLogs", "LOCALAPPDATA/Microsoft/OneDrive/logs", "LOCALAPPDATA/Microsoft/OneDrive/setup/logs", "LOCALAPPDATA/Ollama", "LOCALAPPDATA/Overwolf/Log", "LOCALAPPDATA/Packages/Claude_pzs8sxrjxfjjc/LocalCache/Local/Claude/Logs", "LOCALAPPDATA/Packages/Claude_pzs8sxrjxfjjc/LocalCache/Roaming/Claude/Crashpad/reports", "LOCALAPPDATA/Packages/Microsoft.DesktopAppInstaller_8wekyb3d8bbwe/LocalState/DiagOutputDir", "LOCALAPPDATA/Packages/OpenAI.ChatGPT-Desktop_2p2nqsd0c76g0/LocalCache/Local/ChatGPT/Logs", "LOCALAPPDATA/Packages/OpenAI.ChatGPT-Desktop_2p2nqsd0c76g0/LocalCache/Roaming/ChatGPT/Crashpad/reports", "LOCALAPPDATA/Packages/OpenAI.Codex_2p2nqsd0c76g0/LocalCache/Local/Codex/Logs", "LOCALAPPDATA/Packages/OpenAI.Codex_2p2nqsd0c76g0/LocalCache/Roaming/Codex/Crashpad/reports", "LOCALAPPDATA/Packages/OpenAI.Codex_2p2nqsd0c76g0/LocalCache/Roaming/Codex/web/Codex/Crashpad/reports", "LOCALAPPDATA/Packages/SpotifyAB.SpotifyMusic_zpdnekdrzrea0/LocalCache/Spotify/DashboardWidget/Crashpad/reports", "LOCALAPPDATA/Packages/SpotifyAB.SpotifyMusic_zpdnekdrzrea0/LocalCache/Spotify/DashboardWidget/logs", "LOCALAPPDATA/Packages/SpotifyAB.SpotifyMusic_zpdnekdrzrea0/LocalCache/Spotify/Launcher/Crashpad/reports", "LOCALAPPDATA/Packages/SpotifyAB.SpotifyMusic_zpdnekdrzrea0/LocalCache/Spotify/Launcher/Logs", "LOCALAPPDATA/Riot Games/Riot Client/Logs", "LOCALAPPDATA/Roblox/logs", "LOCALAPPDATA/Rockstar Games/Launcher/logs", "LOCALAPPDATA/Ubisoft Game Launcher/logs", "LOCALAPPDATA/VALORANT/Saved/Crashes", "LOCALAPPDATA/VALORANT/Saved/Logs", "LOCALAPPDATA/Zed/logs", "LOCALAPPDATA/qBittorrent/logs", "ProgramData/EA Desktop/Logs", "ProgramData/GOG.com/Galaxy/logs", "ProgramData/NVIDIA Corporation/NVIDIA app/Logs", "ProgramData/chocolatey/logs", "USERPROFILE/.cache/lm-studio/server-logs", "USERPROFILE/.claude/debug", "USERPROFILE/.claude/logs", "USERPROFILE/.copilot/logs", "USERPROFILE/.lmstudio/server-logs", "USERPROFILE/.t3/userdata/logs"]
+}

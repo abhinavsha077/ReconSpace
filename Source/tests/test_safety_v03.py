@@ -34,8 +34,9 @@ CHANGING_ROUTES = {
     "/api/execute-cleanup", "/api/action/apply", "/api/action/execute", "/api/quick-clean/run", "/api/care/clean", "/api/recycle-bin/empty",
     "/api/actions/apply", "/api/actions/execute", "/api/actions/rollback", "/api/debloat/toggle",
     "/api/startup/toggle", "/api/apps/uninstall", "/api/apps/leftovers/clean",
+    "/api/care/close-apps", "/api/care/keep", "/api/keep/release", "/api/history/restore",
 }
-CHANGE_WORDS = ("delete", "cleanup", "uninstall", "prune", "remove", "execute", "empty", "apply", "rollback", "toggle", "run", "clean")
+CHANGE_WORDS = ("delete", "cleanup", "uninstall", "prune", "remove", "execute", "empty", "apply", "rollback", "toggle", "run", "clean", "close", "keep", "release", "restore")
 
 
 def server_routes() -> set[str]:
@@ -83,10 +84,11 @@ class SafetyTests(unittest.TestCase):
         self.assertIn("shell=False", text)
 
     def test_only_listed_routes_can_change_the_pc(self):
+        # The keep list is ReconSpace's own file. It changes no other file and needs no confirmation.
         suspicious = {route for route in server_routes() if any(word in route for word in CHANGE_WORDS)}
         # Maintenance tasks (flush DNS, trim memory) delete nothing and need no confirmation;
         # /api/quick-clean only measures.
-        self.assertEqual(suspicious - {"/api/maintenance/run", "/api/quick-clean"}, CHANGING_ROUTES)
+        self.assertEqual(suspicious - {"/api/maintenance/run", "/api/quick-clean", "/api/keep"}, CHANGING_ROUTES)
 
     def test_changing_routes_run_through_the_shared_guard(self):
         server = (ROOT / "webapp.py").read_text(encoding="utf-8")

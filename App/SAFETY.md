@@ -13,7 +13,10 @@
 | `maintenance.py` | Flush DNS, trim memory, restart Explorer or Search, TRIM the system SSD |
 | `startup.py` | Task Manager's on/off switch for startup items. Entries are never deleted |
 | `apps.py` | Start an app's own uninstaller, or remove a Store app for your account |
-| `history.py` | Add a line to ReconSpace's own history file |
+| `history.py` | Add a line to ReconSpace's own history file, and a record of what each cleanup moved |
+| `restore.py` | Move items of one cleanup from the Recycle Bin back to where they were |
+| `closeapps.py` | Ask an open app from the scan to close, as its X button does. It never ends an app by force |
+| `localstore.py` | Write ReconSpace's own small files: the items you keep, and the apps it has seen installed |
 | `carehost.py` | Start a Defender scan or update, update one app with winget, open a Windows Settings page |
 | `actions/` | The registry values, services, hibernation and cleanup listed in the Optimizer |
 
@@ -30,23 +33,29 @@ Every cleanup in the app goes through `runner.clean_path`, which refuses:
 - Git repositories, and anything containing a virtual disk, mailbox or password vault;
 - ReconSpace itself and its undo records;
 - caches of apps that are running;
+- anything on your list of kept items, anything inside it, and any folder around it;
 - files Windows would delete permanently: network and removable drives, a disabled Recycle Bin, or files larger than it can hold.
 
-At least one copy of every duplicated file always stays. TEMP and Windows' own temporary folders are emptied, never removed, and recently used files in them are kept.
+At least one copy of every duplicated file always stays. TEMP and Windows' own temporary folders are emptied, never removed. An item in them is kept when anything inside it, at any depth, was used in the last day.
 
 ## Smart Care
 
-Smart Care cleans through the same code. The page sends only item IDs from the scan the server holds, and only cache and temporary folders are selected for you. Three rules differ from the list above:
+Smart Care cleans through the same code. The page sends only item IDs from the scan the server holds, and only cache and temporary folders are selected for you. These rules differ from the list above, or add to it:
 
 - Large, old and duplicate files you tick yourself can be moved out of Downloads, Desktop, Documents, Videos, Pictures and Music. Each file must be unchanged since the scan and still be inside those folders.
 - Clearing cookies, browsing history or recent files moves only those named files. Bookmarks and passwords are never touched.
 - Nothing is cleaned from Smart Care that Windows could not put in the Recycle Bin.
+- App folders come from a fixed list (`data/app-caches.json`). It names caches only, never sign-ins, settings, saved games or databases.
+- Leftovers of removed apps and broken shortcuts are never selected for you, and both are checked again right before they move. A shortcut counts as broken only when its drive is a fixed one that is present and Windows clearly answers that the target does not exist.
+- Only apps that hold back something in the current scan can be asked to close, and only after you confirm. An app can still ask you to save, or stay open.
 
 ## Apps
 
 Removing an app needs its own confirmation. The page sends only an ID; the command always comes from Windows' uninstall list. Windows components and the Store itself are locked. Leftover folders are offered only when they are named exactly after the app, the app is really gone, and no other installed app has a similar name. They go to the Recycle Bin through the same checks as everything else. An uninstall itself cannot be undone.
 
 ## Undo
+
+A cleanup can be put back from My Activity until the Recycle Bin is emptied. ReconSpace looks only in your own Recycle Bin, for the items and the minutes that cleanup recorded. It never replaces something that is there now and does not follow a folder that has since become a link. The records name the files that were moved, stay in `%LOCALAPPDATA%\ReconSpace\receipts`, and are dropped once the Recycle Bin is empty. Only the newest 60 are kept.
 
 Each setting change is saved to an undo record before the next one runs. Undo restores the original value and type, or removes a value that did not exist. It refuses records that were edited, and targets ReconSpace does not manage. Windows update cleanup (DISM) and emptying the Recycle Bin cannot be undone.
 

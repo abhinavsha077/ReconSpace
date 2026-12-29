@@ -12,10 +12,12 @@ import re
 import sys
 import time
 from ctypes import wintypes
+from contextlib import contextmanager
+from contextvars import ContextVar
 from functools import lru_cache
-from typing import Any, Callable, Iterable
+from typing import Any, Callable, Iterable, Iterator
 
-from . import history
+from . import history, keeplist
 from .plan import verify_plan_manifest
 
 IS_WINDOWS = os.name == "nt"
@@ -46,6 +48,28 @@ STATEFUL_EXTENSIONS = {
 
 # Files younger than this inside TEMP may belong to a running installer.
 TEMP_MIN_AGE_SECONDS = 24 * 3600
+
+# A folder with more entries than this is not checked for recent files to the end; it is kept instead.
+MAX_RECENCY_ENTRIES = 200_000
+
+_MOVED: ContextVar[list[tuple[str, int]] | None] = ContextVar("reconspace_moved", default=None)
+
+
+@contextmanager
+def recording() -> Iterator[list[tuple[str, int]]]:
+    """Collect (path, size) of everything that goes to the Recycle Bin inside this block."""
+    moved: list[tuple[str, int]] = []
+    token = _MOVED.set(moved)
+    try:
+        yield moved
+    finally:
+        _MOVED.reset(token)
+
+
+def _note(items: Iterable[tuple[str, int]]) -> None:
+    moved = _MOVED.get()
+    if moved is not None:
+        moved.extend(items)
 
 
 class SHFILEOPSTRUCTW(ctypes.Structure):
@@ -140,6 +164,9 @@ def managed_cleanup_dirs() -> dict[str, str]:
     )
     dirs = {
         os.path.join(win, "Temp"): "Windows temporary files",
+        os.path.join(win, "SystemTemp"): "Windows system temporary files",
+        os.path.join(win, "ServiceProfiles", "LocalService", "AppData", "Local", "Temp"): "Local service temporary files",
+        os.path.join(win, "ServiceProfiles", "NetworkService", "AppData", "Local", "Temp"): "Network service temporary files",
         os.path.join(win, "SoftwareDistribution", "Download"): "Windows Update downloads",
         os.path.join(win, "Minidump"): "Windows crash dumps",
         os.path.join(win, "LiveKernelReports"): "Live kernel reports",
@@ -341,12 +368,17 @@ def _shell_recycle(paths: list[str]) -> tuple[bool, str]:
     return False, f"Recycle operation failed (code {code}): {reason}"
 
 
+KEPT = "On your list of things to never clean; left alone"
+
+
 def safe_recycle_path(path: str) -> tuple[bool, str]:
     """Move one path to the Windows Recycle Bin, or refuse with a reason."""
     if not path or not os.path.lexists(path):
         return False, "Target path does not exist"
     if is_system_protected_path(path):
         return False, "Target path is protected by Windows safety invariants"
+    if keeplist.touches(path):
+        return False, KEPT
     size, _, stateful = measure_path(path)
     if stateful:
         return False, f"Contains a virtual disk, mailbox or vault file ({os.path.basename(stateful)}); left alone"
@@ -356,7 +388,10 @@ def safe_recycle_path(path: str) -> tuple[bool, str]:
     if not IS_WINDOWS:
         return True, "Simulated recycle operation on non-Windows environment"
     try:
-        return _shell_recycle([os.path.abspath(path)])
+        ok, message = _shell_recycle([os.path.abspath(path)])
+        if ok:
+            _note([(os.path.abspath(path), size)])
+        return ok, message
     except (OSError, ValueError, ctypes.ArgumentError) as exc:
         return False, f"Recycle operation failed: {type(exc).__name__}: {exc}"
 
@@ -364,6 +399,7 @@ def safe_recycle_path(path: str) -> tuple[bool, str]:
 def _recycle_batch(batch: list[tuple[str, int]]) -> tuple[list[tuple[str, int]], str]:
     """Recycle validated (path, size) pairs. Returns (what really left, first error)."""
     if not batch or not IS_WINDOWS:
+        _note(batch)
         return list(batch), ""
     first_error = ""
     _shell_recycle([item for item, _ in batch])
@@ -373,15 +409,20 @@ def _recycle_batch(batch: list[tuple[str, int]]) -> tuple[list[tuple[str, int]],
             ok, message = _shell_recycle([item])
             if not ok and not first_error:
                 first_error = f"{os.path.basename(item)}: {message}"
-    return [(item, size) for item, size in batch if not os.path.lexists(item)], first_error
+    gone = [(item, size) for item, size in batch if not os.path.lexists(item)]
+    _note(gone)
+    return gone, first_error
 
 
 def recycle_files(files: Iterable[tuple[str, int]], dry_run: bool = False) -> dict[str, Any]:
     """Recycle individually chosen files. The caller decides which files; this refuses unsafe ones."""
     allowed: list[tuple[str, int]] = []
     failures: dict[str, str] = {}
+    kept = keeplist.forms()
     for path, size in files:
-        if _is_link(path) or not os.path.isfile(path):
+        if keeplist.touches(path, kept):
+            failures[path] = KEPT
+        elif _is_link(path) or not os.path.isfile(path):
             failures[path] = "no longer a regular file"
         elif os.path.splitext(path)[1].lower() in STATEFUL_EXTENSIONS:
             failures[path] = "virtual disk, mailbox or vault file; left alone"
@@ -400,14 +441,31 @@ def recycle_files(files: Iterable[tuple[str, int]], dry_run: bool = False) -> di
         failures.update({item: error or "a program is still using it" for item in left})
     return {"moved": [item for item, _ in done], "bytes": sum(size for _, size in done), "failures": failures}
 
+
 def _recently_used(entry: os.DirEntry, cutoff: float) -> bool:
+    """True when the entry, or any file at any depth inside it, arrived or changed after ``cutoff``.
+
+    A folder's own date says little: writing to a file deep inside does not change it.
+    """
     try:
         st = entry.stat(follow_symlinks=False)
         if max(st.st_mtime, st.st_ctime) >= cutoff:
             return True
-        if entry.is_dir(follow_symlinks=False):
-            with os.scandir(entry.path) as children:
-                return any(child.stat(follow_symlinks=False).st_mtime >= cutoff for child in children)
+        stack = [entry.path] if entry.is_dir(follow_symlinks=False) else []
+        seen = 0
+        while stack:
+            with os.scandir(stack.pop()) as children:
+                for child in children:
+                    seen += 1
+                    if seen > MAX_RECENCY_ENTRIES:
+                        return True
+                    if child.is_dir(follow_symlinks=False):
+                        if not _entry_is_link(child):
+                            stack.append(child.path)
+                        continue
+                    st = child.stat(follow_symlinks=False)
+                    if max(st.st_mtime, st.st_ctime) >= cutoff:
+                        return True
     except OSError:
         return True  # unreadable: assume it is in use
     return False
@@ -436,8 +494,9 @@ def recycle_folder_contents(path: str, min_age_seconds: float | None = None, dry
             entries = list(listing)
     except OSError as exc:
         return {"ok": False, "bytes": 0, "moved": 0, "skipped": 0, "detail": f"Cannot open folder: {exc.strerror or exc}"}
+    kept = keeplist.forms()
     for entry in entries:
-        if _entry_is_link(entry) or _in_tree(own, _clean_norm(entry.path)) or (age > 0 and _recently_used(entry, cutoff)):
+        if keeplist.touches(entry.path, kept) or _entry_is_link(entry) or _in_tree(own, _clean_norm(entry.path)) or (age > 0 and _recently_used(entry, cutoff)):
             skipped += 1
             continue
         size, _, stateful = measure_path(entry.path)
@@ -519,10 +578,10 @@ APP_PROCESS_LOCK_MAP = {
 }
 
 
-def running_process_names() -> set[str]:
-    """Lower-case executable names of running processes."""
+def running_processes() -> list[tuple[int, str]]:
+    """(process ID, lower-case executable name) of every running process."""
     if not IS_WINDOWS:
-        return set()
+        return []
 
     class PROCESSENTRY32W(ctypes.Structure):
         _fields_ = [
@@ -539,18 +598,23 @@ def running_process_names() -> set[str]:
         getattr(kernel32, name).argtypes = [wintypes.HANDLE, ctypes.POINTER(PROCESSENTRY32W)]
     handle = kernel32.CreateToolhelp32Snapshot(0x2, 0)
     if handle in (None, wintypes.HANDLE(-1).value):
-        return set()
-    names: set[str] = set()
+        return []
+    found: list[tuple[int, str]] = []
     entry = PROCESSENTRY32W()
     entry.dwSize = ctypes.sizeof(PROCESSENTRY32W)
     try:
         more = kernel32.Process32FirstW(handle, ctypes.byref(entry))
         while more:
-            names.add(entry.szExeFile.lower())
+            found.append((entry.th32ProcessID, entry.szExeFile.lower()))
             more = kernel32.Process32NextW(handle, ctypes.byref(entry))
     finally:
         kernel32.CloseHandle(handle)
-    return names
+    return found
+
+
+def running_process_names() -> set[str]:
+    """Lower-case executable names of running processes."""
+    return {name for _, name in running_processes()}
 
 
 def check_active_process_locks(path: str, running: set[str] | None = None) -> list[str]:
@@ -576,6 +640,8 @@ def clean_path(path: str, dry_run: bool = True, running: set[str] | None = None)
         return result("SKIPPED_NOT_FOUND", "Target path does not exist on disk.")
     if not contents_only and is_system_protected_path(path):
         return result("REJECTED_PROTECTED_PATH", "Target path is protected by Windows system invariants.")
+    if not contents_only and keeplist.touches(path):
+        return result("REJECTED_KEPT", KEPT + ".")
     locks = check_active_process_locks(path, running)
     if locks:
         return result("SKIPPED_ACTIVE_PROCESS", f"Application actively running ({', '.join(locks)}). Close application to safely clean cache.")
@@ -602,6 +668,7 @@ def clean_path(path: str, dry_run: bool = True, running: set[str] | None = None)
         return result("SIMULATED_RECYCLE", "Dry run: path would be safely moved to Windows Recycle Bin.", size)
     ok, message = _shell_recycle([os.path.abspath(path)]) if IS_WINDOWS else (True, "Simulated recycle operation")
     if ok:
+        _note([(os.path.abspath(path), size)])
         return result("SUCCESS_RECYCLED", message, size)
     if os.path.isdir(path):
         # Something inside is open. Take what is free and leave the rest.
