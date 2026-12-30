@@ -175,7 +175,7 @@ ${warnings.map(text => `<div class="flow-clean-alert">${esc(text)}</div>`).join(
     rsDialog(`<h2>Close ${choices.length === 1 ? esc(choices[0].label) : 'these apps'} to clean more?</h2>
 <p>Save your work first. Each app closes as if you pressed its X, and open tabs may not come back.</p>
 <div class="flow-clean-preview sc-preview sc-apps">${choices.map(c => `<label><input type="checkbox" value="${esc(c.name)}" checked><span>${esc(c.label)}</span><b>${bytes(c.bytes)}</b></label>`).join('')}</div>
-<div class="flow-dialog-actions"><button type="button" class="secondary" onclick="rsCloseDialog()">Cancel</button><button type="button" class="primary" id="careGo">Close ${choices.length === 1 ? 'app' : 'apps'}</button></div>`);
+<div class="flow-dialog-actions"><button type="button" class="secondary" autofocus onclick="rsCloseDialog()">Cancel</button><button type="button" class="primary" id="careGo">Close ${choices.length === 1 ? 'app' : 'apps'}</button></div>`);
     const go = document.querySelector('#careGo'), picked = () => [...document.querySelectorAll('.sc-apps input:checked')].map(box => box.value);
     document.querySelector('.sc-apps').onchange = () => { go.disabled = !picked().length; };
     go.onclick = () => { const names = picked(); rsCloseDialog(); closeApps(names); };

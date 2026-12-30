@@ -4063,13 +4063,24 @@ class Handler(BaseHTTPRequestHandler):
 
         self._send_json({"error": "not found"}, 404)
 
+    def _refuse(self, error: str) -> None:
+        """Answer 403. A body left unread makes Windows drop the connection, and the answer with it."""
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if 0 < length <= 64 * 1024:
+                self.connection.settimeout(5)
+                self.rfile.read(length)
+        except (OSError, ValueError):
+            pass
+        self._send_json({"error": error}, 403)
+
     def do_POST(self) -> None:
         parsed = urlparse(self.path)
         if not self._host_ok():
-            self._send_json({"error": "unexpected host name"}, 403)
+            self._refuse("unexpected host name")
             return
         if not self._token_ok():
-            self._send_json({"error": "invalid local session token"}, 403)
+            self._refuse("invalid local session token")
             return
 
         if parsed.path == "/api/cancel":

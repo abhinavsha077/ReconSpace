@@ -17,11 +17,17 @@ Several of these ideas, and the list of app folders, come from [Kudu](https://gi
 
 - Graphics shader caches are no longer selected for you. Games can stutter until they have rebuilt them.
 - App updates are read correctly on Windows in any language, and an app with a newer copy installed beside it is left out.
+- The menu shrinks to icons in small windows too. It kept its full width below 1100 pixels.
 - The Windows executable now includes the pages and data it needs (`build_windows_exe.bat`).
 
 ### Safety
 
 - Files in temporary folders are kept when anything inside was used in the last day, however deep. Before, only the first level was checked.
+
+### Fixed
+
+- A shared report no longer has broken placeholders when your Windows user name is a word like "Root".
+- A request without a valid session now always gets its answer. Windows could drop the connection first.
 
 ## 1.9.0 — 2026-12-23
 
