@@ -9,16 +9,18 @@
 from __future__ import annotations
 
 import os
+import time
 from typing import Any, Callable
 
-from . import history, smartcare
+from . import closeapps, coverage, history, keeplist, removedapps, shortcuts, smartcare
+from .actions.safety import is_user_admin
 from .runner import (
-    check_active_process_locks,
     clean_path,
     is_contents_only_dir,
     is_system_protected_path,
     protect_last_copies,
     query_recycle_bin,
+    recording,
     recycle_files,
     recycle_folder_contents,
     running_process_names,
@@ -51,26 +53,75 @@ def _user_file_problem(item: smartcare.CareItem) -> str:
 
 def _clean_junk(category_id: str, path: str, running: set[str], dry_run: bool) -> dict[str, Any]:
     target = smartcare.TARGETS[category_id]
-    if _norm(path) not in {_norm(root) for root in smartcare.target_roots(target)}:
+    place = next((place for place in smartcare.target_places(target) if _norm(place.path) == _norm(path)), None)
+    if place is None:
         return {"status": "rejected", "detail": "No longer a known junk folder, so it was left alone."}
+    open_apps = smartcare.programs_open(place, running)
+    if open_apps:
+        return {"status": "skipped", "detail": f"It is in use by {', '.join(map(coverage.program_name, open_apps))}."}
     if target.patterns:
-        open_apps = check_active_process_locks(path, running)
-        if open_apps:
-            return {"status": "skipped", "detail": f"It is in use by {', '.join(open_apps)}."}
         found = recycle_files(((file, size) for file, size, _ in smartcare.matching_files(path, target)), dry_run=dry_run)
         left = len(found["failures"])
         return {
             "status": "recycled" if found["moved"] else "skipped", "moved_bytes": found["bytes"],
             "detail": f"Left {left:,} file(s) that are in use or protected." if left else "",
         }
-    if target.min_age_hours and not is_contents_only_dir(path):
+    if place.min_age_hours and not is_contents_only_dir(path):
         if is_system_protected_path(path):
             return {"status": "rejected", "detail": "Windows needs this folder, so it was left alone."}
-        found = recycle_folder_contents(path, min_age_seconds=target.min_age_hours * smartcare.HOUR, dry_run=dry_run)
+        found = recycle_folder_contents(path, min_age_seconds=place.min_age_hours * smartcare.HOUR, dry_run=dry_run)
         return {"status": "recycled" if found["moved"] else "skipped", "moved_bytes": found["bytes"], "detail": found["detail"]}
     outcome = clean_path(path, dry_run=dry_run, running=running)
     moved = outcome["status"] in {"SUCCESS_RECYCLED", "SIMULATED_RECYCLE"}
     return {"status": "recycled" if moved else "skipped", "moved_bytes": outcome["freed_bytes"], "detail": outcome["detail"]}
+
+
+def _clean_leftover(path: str, running: set[str], dry_run: bool) -> dict[str, Any]:
+    """Move one leftover folder, if its app is still gone."""
+    if _norm(path) not in {_norm(found["path"]) for found in removedapps.folders(running)}:
+        return {"status": "skipped", "detail": "An app may use this folder again, so it was left alone."}
+    outcome = clean_path(path, dry_run=dry_run, running=running)
+    moved = outcome["status"] in {"SUCCESS_RECYCLED", "SIMULATED_RECYCLE"}
+    return {"status": "recycled" if moved else "skipped", "moved_bytes": outcome["freed_bytes"], "detail": outcome["detail"]}
+
+
+def _clean_shortcut(item: smartcare.CareItem, dry_run: bool) -> dict[str, Any]:
+    """Move one shortcut, if it still leads nowhere."""
+    folders = [_norm(os.path.realpath(folder)) for folder in shortcuts.folders(is_user_admin())]
+    real = _norm(os.path.realpath(item.path))
+    if not any(real.startswith(folder + os.sep) for folder in folders) or not _unchanged(item.path, item.size_bytes, item.modified_ts):
+        return {"status": "skipped", "detail": "The shortcut changed since the scan, so it was left alone."}
+    if not shortcuts.is_broken(item.path, shortcuts.read(item.path)):
+        return {"status": "skipped", "detail": "The shortcut works again, so it was left alone."}
+    found = recycle_files([(item.path, item.size_bytes)], dry_run=dry_run)
+    return {"status": "recycled" if found["moved"] else "skipped", "moved_bytes": found["bytes"], "detail": next(iter(found["failures"].values()), "")}
+
+
+def close_apps(scan: smartcare.SmartScanResult, programs: list[str], confirm: bool = False) -> dict[str, Any]:
+    """Ask apps that hold scanned caches to close, then offer those caches."""
+    waiting = {name for category in scan.categories for item in category.items for name in item.blocked_by}
+    if not programs or not set(programs) <= waiting:
+        return {"ok": False, "error": "Those apps are not in the current scan. Scan again."}
+    outcome = closeapps.close(programs, confirm=confirm)
+    if outcome["ok"]:
+        smartcare.release_closed(scan, running_process_names())
+        outcome["categories"] = scan.to_dict()["categories"]
+    return outcome
+
+
+def keep_item(scan: smartcare.SmartScanResult, item_id: str) -> dict[str, Any]:
+    """Put one scanned item on the list of things never to clean, and take it out of the results."""
+    for category in scan.categories:
+        for item in category.items:
+            if item.id == item_id and category.keepable:
+                outcome = keeplist.add(item.path)
+                if outcome["ok"]:
+                    for other in scan.categories:
+                        other.items = [i for i in other.items if _norm(i.path) != _norm(item.path)]
+                        other.size_bytes = sum(i.size_bytes for i in other.items if not i.keep)
+                    outcome["path"] = item.path
+                return outcome
+    return {"ok": False, "error": "That item is not in the current scan. Scan again."}
 
 
 def clean_selected(
@@ -81,6 +132,20 @@ def clean_selected(
 
     ``progress`` is called with the IDs dealt with so far.
     """
+    started = time.time()
+    with recording() as moved_items:
+        outcome = _clean_selected(scan, item_ids, confirm, dry_run, progress)
+    if outcome.get("moved_items") and not dry_run:
+        count = outcome["moved_items"]
+        history.record(
+            "clean", f"Smart Care: {count} item{'' if count == 1 else 's'}", moved_bytes=outcome["moved_bytes"], moved=moved_items, started=started,
+        )
+    return outcome
+
+
+def _clean_selected(
+    scan: smartcare.SmartScanResult, item_ids: list[str], confirm: bool, dry_run: bool, progress: Callable[[list[str]], None] | None,
+) -> dict[str, Any]:
     if confirm is not True and not dry_run:
         return {"ok": False, "error": "Cleaning needs explicit confirmation."}
     known = {item.id: (category, item) for category in scan.categories for item in category.items}
@@ -101,6 +166,10 @@ def clean_selected(
             row.update(status="kept", detail="This copy stays.")
         elif category.id in smartcare.TARGETS:
             row.update(_clean_junk(category.id, item.path, running, dry_run))
+            if progress:
+                progress([r["id"] for r in rows])
+        elif category.id in ("removed_apps", "broken_shortcuts"):
+            row.update(_clean_leftover(item.path, running, dry_run) if category.id == "removed_apps" else _clean_shortcut(item, dry_run))
             if progress:
                 progress([r["id"] for r in rows])
         elif _norm(item.path) in files:
@@ -127,8 +196,7 @@ def clean_selected(
         for path, reason in found["failures"].items():
             files[_norm(path)][0].update(status="skipped", detail=reason)
 
-    moved = sum(row.get("moved_bytes", 0) for row in rows)
-    if moved and not dry_run:
-        count = sum(row["status"] == "recycled" for row in rows)
-        history.record("clean", f"Smart Care: {count} item{'' if count == 1 else 's'}", moved_bytes=moved)
-    return {"ok": True, "dry_run": dry_run, "moved_bytes": moved, "items": rows, "recycle_bin": query_recycle_bin()}
+    return {
+        "ok": True, "dry_run": dry_run, "moved_bytes": sum(row.get("moved_bytes", 0) for row in rows),
+        "moved_items": sum(row["status"] == "recycled" for row in rows), "items": rows, "recycle_bin": query_recycle_bin(),
+    }

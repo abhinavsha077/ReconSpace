@@ -14,6 +14,7 @@ const SmartCare = (() => {
     browser_cookies: 'Removing cookies signs you out of websites.',
     browser_history: 'Your browsing history will be cleared.',
     recent_items: 'Your list of recently opened files will be cleared.',
+    removed_apps: 'Folders of removed apps can hold settings and saved games.',
   };
   const DWELL = 900; // The shortest time a card stays lit, so a fast scan can still be followed.
 
@@ -31,6 +32,12 @@ const SmartCare = (() => {
   const chosen = cats => cats.flatMap(c => c.items.filter(i => selected.has(i.id)));
   // One file can be in two lists; count its size once.
   const size = items => [...new Map(items.map(i => [i.path, i.size_bytes])).values()].reduce((sum, n) => sum + n, 0);
+
+  // A handful of tiny files says more as a number than as a size.
+  const amount = items => size(items) < 1e6 && items.length ? plural(items.length, 'item') : bytes(size(items));
+  const programs = names => names.map(name => result.program_names[name] || name);
+  // What open apps hold back: the apps to close, and what that adds.
+  const waiting = cats => { const items = cats.flatMap(c => c.items.filter(i => i.blocked_by.length)); return {items, names: [...new Set(items.flatMap(i => i.blocked_by))]}; };
 
   function html(){ return '<section id="smartCare" aria-label="Smart Care"></section>'; }
 
@@ -114,7 +121,7 @@ const SmartCare = (() => {
 
   function confirmClean(cats){
     const groups = cats.map(c => ({category: c, items: chosen([c])})).filter(g => g.items.length);
-    if(!groups.length || job) return;
+    if(!groups.length || job || busy === 'close') return;
     const all = groups.flatMap(g => g.items), bin = result.inventory.recycle_bin || {}, total = size(all);
     const warnings = groups.map(g => WARNINGS[g.category.id]).filter(Boolean);
     if(all.some(i => /[\\/]OneDrive[^\\/]*[\\/]/i.test(i.path))) warnings.push('Some of these files are in OneDrive, so they are also removed from OneDrive and your other devices.');
@@ -159,6 +166,55 @@ ${warnings.map(text => `<div class="flow-clean-alert">${esc(text)}</div>`).join(
     rsDialog(`<h2>What happened</h2><p>${bytes(finished.moved_bytes)} moved to the Recycle Bin.</p><div class="flow-clean-preview sc-preview">${rows}</div><div class="flow-dialog-actions"><button type="button" onclick="rsCloseDialog()">Close</button></div>`);
   }
 
+  // --- closing apps and keeping items ---------------------------------------------
+
+  function confirmClose(cats){
+    const {names} = waiting(cats), items = cats.flatMap(c => c.items);
+    if(!names.length || busy || job) return;
+    const choices = names.map(name => ({name, label: programs([name])[0], bytes: size(items.filter(i => i.blocked_by.includes(name)))})).sort((a, b) => b.bytes - a.bytes);
+    rsDialog(`<h2>Close ${choices.length === 1 ? esc(choices[0].label) : 'these apps'} to clean more?</h2>
+<p>Save your work first. Each app closes as if you pressed its X, and open tabs may not come back.</p>
+<div class="flow-clean-preview sc-preview sc-apps">${choices.map(c => `<label><input type="checkbox" value="${esc(c.name)}" checked><span>${esc(c.label)}</span><b>${bytes(c.bytes)}</b></label>`).join('')}</div>
+<div class="flow-dialog-actions"><button type="button" class="secondary" autofocus onclick="rsCloseDialog()">Cancel</button><button type="button" class="primary" id="careGo">Close ${choices.length === 1 ? 'app' : 'apps'}</button></div>`);
+    const go = document.querySelector('#careGo'), picked = () => [...document.querySelectorAll('.sc-apps input:checked')].map(box => box.value);
+    document.querySelector('.sc-apps').onchange = () => { go.disabled = !picked().length; };
+    go.onclick = () => { const names = picked(); rsCloseDialog(); closeApps(names); };
+  }
+
+  async function closeApps(names){
+    busy = 'close'; say('Waiting for the apps to close…'); render();
+    let text, bad = false;
+    try {
+      const held = new Set(waiting(result.categories).items.map(i => i.id)), before = size(chosen(result.categories));
+      const outcome = await rsApi('/api/care/close-apps', {scan_id: result.scan_id, programs: names, confirm: true});
+      result.categories = outcome.categories;
+      const now = new Map(result.categories.flatMap(c => c.items).map(i => [i.id, i]));
+      [...selected].forEach(id => { if(!now.has(id) || !pickable(now.get(id))) selected.delete(id); });
+      held.forEach(id => { const item = now.get(id); if(item?.selected && pickable(item)) selected.add(id); });
+      const added = size(chosen(result.categories)) - before;
+      bad = outcome.still_open.length > 0;
+      text = bad ? `${sentence(outcome.still_open)} ${outcome.still_open.length === 1 ? 'is' : 'are'} still open. Quit ${outcome.still_open.length === 1 ? 'it' : 'them'} from the icon next to the clock, then try again.`
+        : added > 0 ? `Closed. ${bytes(added)} more is ready to clean.` : 'Closed. The new items are ready to review.';
+    } catch(error){ text = error.message; bad = true; }
+    busy = ''; render(); say(text, bad);
+  }
+
+  const sentence = names => names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
+
+  async function keep(id){
+    if(busy || job) return;
+    busy = 'keep';
+    let text, bad = false;
+    try {
+      const {path} = await rsApi('/api/care/keep', {scan_id: result.scan_id, id});
+      const gone = result.categories.flatMap(c => c.items).filter(i => i.path.toLowerCase() === path.toLowerCase());
+      gone.forEach(i => selected.delete(i.id));
+      result.categories.forEach(c => { c.items = c.items.filter(i => !gone.includes(i)); });
+      text = `Kept. ${gone[0]?.label || 'It'} will not be suggested again. You can change this in My Activity.`;
+    } catch(error){ text = error.message; bad = true; }
+    busy = ''; render(); say(text, bad);
+  }
+
   // --- small actions --------------------------------------------------------------
 
   async function act(key, path, body){
@@ -198,6 +254,10 @@ ${warnings.map(text => `<div class="flow-clean-alert">${esc(text)}</div>`).join(
   // --- pieces ---------------------------------------------------------------------
 
   const button = (label, data, {key = '', main = false} = {}) => `<button type="button" class="pill${main ? ' main' : ''}" ${data} ${busy ? 'disabled' : ''}>${busy && busy === key ? 'Working…' : label}</button>`;
+  const closeButton = (cats, main = false) => {
+    const {items, names} = waiting(cats);
+    return names.length ? button(`Close ${names.length === 1 ? esc(programs(names)[0]) : plural(names.length, 'app')} to add ${bytes(size(items))}`, `data-close="${cats.length === 1 ? cats[0].id : ''}"`, {key: 'close', main}) : '';
+  };
   const row = (title, text, action) => `<div class="sc-row"><span><b>${esc(title)}</b><small>${esc(text)}</small></span>${action}</div>`;
   const back = (label, data) => `<button type="button" class="care-back" ${data}><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M7.5 2 3.5 6l4 4"/></svg>${label}</button>`;
   const round = (label, data, extra = '') => `<button type="button" class="sc-round" ${data} ${extra}><i class="ring" aria-hidden="true"></i><span>${label}</span></button>`;
@@ -207,7 +267,7 @@ ${warnings.map(text => `<div class="flow-clean-alert">${esc(text)}</div>`).join(
   function facts(name){
     const host = result.inventory, defender = host.defender || {}, cats = inView(name), total = size(cats.flatMap(found)), picked = size(chosen(cats));
     if(name === 'cleanup') return total ? [`${bytes(picked || total)} of junk`, picked ? 'to clean' : 'to review'] : ['No junk', 'All clear'];
-    if(name === 'clutter') return total ? [bytes(picked || total), picked ? 'to remove' : 'to review'] : ['No clutter', 'All clear'];
+    if(name === 'clutter') return total ? [amount(picked ? chosen(cats) : cats.flatMap(found)), picked ? 'to remove' : 'to review'] : ['No clutter', 'All clear'];
     if(name === 'protection') return [defender.protected ? 'Protected' : defender.ok ? 'Needs a look' : 'Unknown', defender.ok ? 'Microsoft Defender' : 'Defender status is unavailable'];
     if(name === 'performance') return [host.startup_enabled == null ? 'Quick fixes' : plural(host.startup_enabled, 'startup app'), 'to review'];
     return [host.apps == null ? 'Your apps' : plural(host.apps, 'app'), 'to check for updates'];
@@ -257,11 +317,11 @@ ${warnings.map(text => `<div class="flow-clean-alert">${esc(text)}</div>`).join(
     });
     el.dataset.lit = !bright ? '' : ORDER.indexOf(bright) < 3 ? 'top' : 'bottom';
     const go = el.querySelector('.sc-round'), bin = result?.inventory.recycle_bin || {};
-    const [label, action, off] = {scan: ['Stop', 'stop', stopping], clean: ['Cleaning', '', true], review: ['Clean', 'run', !picked.length], done: ['Done', 'results', false]}[state];
+    const [label, action, off] = {scan: ['Stop', 'stop', stopping], clean: ['Cleaning', '', true], review: ['Clean', 'run', !picked.length || busy === 'close'], done: ['Done', 'results', false]}[state];
     put(go.querySelector('span'), label); go.dataset.do = action; go.disabled = off;
     go.dataset.ring = state === 'scan' ? 'progress' : state === 'clean' ? 'busy' : '';
     go.style.setProperty('--p', state === 'scan' ? percent() : 0);
-    const foot = {review: ['', bin.item_count ? button(`Empty Recycle Bin (${bytes(bin.size_bytes)})`, 'data-do="empty"') : ''], done: [button('View log', 'data-do="log"'), bin.item_count ? button('Empty Recycle Bin…', 'data-do="empty"', {main: true}) : '']}[state] || ['', ''];
+    const foot = {review: [closeButton(inView('cleanup')), bin.item_count ? button(`Empty Recycle Bin (${bytes(bin.size_bytes)})`, 'data-do="empty"') : ''], done: [button('View log', 'data-do="log"'), bin.item_count ? button('Empty Recycle Bin…', 'data-do="empty"', {main: true}) : '']}[state] || ['', ''];
     ['.foot-left', '.foot-right'].forEach((s, i) => { const at = el.querySelector(s); if(at.dataset.html !== foot[i]){ at.dataset.html = foot[i]; at.innerHTML = foot[i]; } });
   }
 
@@ -282,15 +342,15 @@ ${warnings.map(text => `<div class="flow-clean-alert">${esc(text)}</div>`).join(
 
   function sectionDone(name){
     const bin = finished.recycle_bin || {};
-    return stage(name, finished.moved_bytes ? VIEWS[name].done : 'Nothing was moved', finished.moved_bytes ? `<p class="stage-fact"><b>${bytes(finished.moved_bytes)}</b><small>moved to the Recycle Bin</small></p>${bin.item_count ? '<p>Empty the Recycle Bin to get the space back.</p>' : ''}` : '<p>Those files are in use or have changed since the scan.</p>',
+    return stage(name, finished.moved_bytes ? VIEWS[name].done : 'Nothing was moved', finished.moved_bytes ? `<p class="stage-fact"><b>${bytes(finished.moved_bytes)}</b><small>moved to the Recycle Bin</small></p><p>${bin.item_count ? 'Empty the Recycle Bin to get the space back. Until then, you can put everything back from My Activity.' : ''}</p>` : '<p>Those files are in use or have changed since the scan.</p>',
       `${button('View log', 'data-do="log"')}<span></span>${bin.item_count ? button('Empty Recycle Bin…', 'data-do="empty"') : ''}${button('Done', 'data-do="results"', {main: true})}`);
   }
 
   const card = (title, text, actions, {art = '', extra = '', icon = ''} = {}) => `<article class="bento-card">${icon ? `<i class="bento-icon">${cmmIcon(icon, 24)}</i>` : ''}<div class="bento-copy"><h3>${title}</h3><p>${esc(text)}</p></div>${art ? `<div class="bento-art">${careArtwork(art)}</div>` : ''}${extra}<footer>${actions}</footer></article>`;
 
   function categoryCards(name, count){
-    return inView(name).filter(c => size(found(c))).sort((a, b) => size(found(b)) - size(found(a))).slice(0, count).map((c, i) =>
-      card(`${bytes(size(found(c)))}<span>${esc(c.label)}</span>`, c.description, button('Review', `data-manage="${c.id}"`) + (chosen([c]).length ? button('Clean', `data-clean="${c.id}"`, {main: true}) : ''), i || name === 'protection' ? {icon: /history|recent|cookies/.test(c.id) ? 'activity' : name === 'clutter' ? 'clutter' : /browser|app|web/.test(c.id) ? 'applications' : 'clean'} : {art: name}));
+    return inView(name).filter(c => found(c).length).sort((a, b) => size(found(b)) - size(found(a))).slice(0, count).map((c, i) =>
+      card(`${amount(found(c))}<span>${esc(c.label)}</span>`, c.description, button('Review', `data-manage="${c.id}"`) + (chosen([c]).length ? button('Clean', `data-clean="${c.id}"`, {main: true}) : ''), i || name === 'protection' ? {icon: /history|recent|cookies/.test(c.id) ? 'activity' : name === 'clutter' && c.id !== 'removed_apps' ? 'clutter' : /browser|app|web|game/.test(c.id) ? 'applications' : 'clean'} : {art: name}));
   }
 
   function bento(name){
@@ -298,11 +358,11 @@ ${warnings.map(text => `<div class="flow-clean-alert">${esc(text)}</div>`).join(
     let head, lead = '', cards;
     if(name === 'cleanup'){
       head = total ? [`${bytes(total)} of junk found.`, 'Clean it in one go, or choose what stays.'] : ['Nothing to clean up.', VIEWS[name].empty];
-      lead = total ? button('Review all junk', 'data-manage=""') : '';
+      lead = total ? `<div class="bento-lead">${button('Review all junk', 'data-manage=""')}${closeButton(inView(name))}</div>` : '';
       cards = categoryCards(name, 4);
     } else if(name === 'clutter'){
-      head = total ? [`You have ${plural(items.length, 'file')} to sort through.`, 'Nothing is selected until you choose it.'] : ['Nothing in the way.', VIEWS[name].empty];
-      lead = total ? button('Review all files', 'data-manage=""') : '';
+      head = total ? [`You have ${plural(items.length, 'item')} to sort through.`, 'Nothing is selected until you choose it.'] : ['Nothing in the way.', VIEWS[name].empty];
+      lead = total ? button('Review everything', 'data-manage=""') : '';
       cards = categoryCards(name, 4);
     } else if(name === 'protection'){
       const defender = host.defender || {}, allowed = host.permissions || {}, apps = key => new Set((allowed[key] || []).map(a => a.name)).size;
@@ -331,14 +391,14 @@ ${warnings.map(text => `<div class="flow-clean-alert">${esc(text)}</div>`).join(
     const shown = cats.filter(c => c.items.length || c === current);
     const side = [...new Set(shown.map(c => c.group))].map(group => `<div class="sc-group">${esc(group)}</div>${shown.filter(c => c.group === group).map(c => {
       const can = c.items.filter(pickable), on = can.filter(i => selected.has(i.id)).length;
-      return `<div class="sc-cat${c === current ? ' active' : ''}"><input type="checkbox" aria-label="Select all in ${esc(c.label)}" data-cat="${c.id}" ${can.length ? '' : 'disabled'} ${on && on === can.length ? 'checked' : ''} ${on && on < can.length ? 'data-some' : ''}><button type="button" data-pick="${c.id}" ${c === current ? 'aria-current="true"' : ''}><span>${esc(c.label)}</span><small>${c.items.length ? bytes(size(found(c))) : 'Nothing found'}</small></button></div>`;
+      return `<div class="sc-cat${c === current ? ' active' : ''}"><input type="checkbox" aria-label="Select all in ${esc(c.label)}" data-cat="${c.id}" ${can.length ? '' : 'disabled'} ${on && on === can.length ? 'checked' : ''} ${on && on < can.length ? 'data-some' : ''}><button type="button" data-pick="${c.id}" ${c === current ? 'aria-current="true"' : ''}><span>${esc(c.label)}</span><small>${c.items.length ? amount(found(c)) : 'Nothing found'}</small></button></div>`;
     }).join('')}`).join('');
     const term = filter.trim().toLowerCase();
-    const rows = current.items.filter(i => !term || (i.label + ' ' + i.path).toLowerCase().includes(term)).map(i => `<label class="sc-item${pickable(i) ? '' : ' keep'}"><input type="checkbox" data-item="${i.id}" ${selected.has(i.id) ? 'checked' : ''} ${pickable(i) ? '' : 'disabled'}><span class="sc-item-main"><b>${esc(i.label)}</b><small title="${esc(i.path)}">${esc(i.path)}</small>${i.detail ? `<small class="sc-item-detail">${esc(i.detail)}</small>` : ''}</span><span class="sc-item-size">${bytes(i.size_bytes)}${i.file_count > 1 ? `<small>${i.file_count.toLocaleString()} items</small>` : ''}</span></label>`).join('');
+    const rows = current.items.filter(i => !term || (i.label + ' ' + i.path).toLowerCase().includes(term)).map(i => `<label class="sc-item${pickable(i) ? '' : ' keep'}"><input type="checkbox" data-item="${i.id}" ${selected.has(i.id) ? 'checked' : ''} ${pickable(i) ? '' : 'disabled'}><span class="sc-item-main"><b>${esc(i.label)}</b><small title="${esc(i.path)}">${esc(i.path)}</small>${i.detail ? `<small class="sc-item-detail">${esc(i.detail)}</small>` : ''}</span><span class="sc-item-size">${bytes(i.size_bytes)}${i.file_count > 1 ? `<small>${i.file_count.toLocaleString()} items</small>` : ''}</span>${current.keepable ? `<button type="button" class="sc-keep" data-keep="${i.id}" aria-label="Keep ${esc(i.label)} and never suggest it again" title="Never suggest this again">Keep</button>` : ''}</label>`).join('');
     const picked = chosen(cats);
-    return `<div class="sc-manager"><aside class="sc-cats" aria-label="Categories">${side}</aside><section class="sc-items"><header><div><h3>${esc(current.label)}</h3><p>${esc(current.description)}</p>${current.error ? `<p class="small">${esc(current.error)}</p>` : ''}</div>${current.id === 'old_windows' && current.items.length ? button('Open Storage settings', 'data-settings="temp_files"') : ''}${current.items.length > 8 ? `<input type="search" id="careFilter" aria-label="Filter by name or folder" placeholder="Filter" value="${esc(filter)}">` : ''}</header>
+    return `<div class="sc-manager"><aside class="sc-cats" aria-label="Categories">${side}</aside><section class="sc-items"><header><div><h3>${esc(current.label)}</h3><p>${esc(current.description)}</p>${current.error ? `<p class="small">${esc(current.error)}</p>` : ''}${closeButton([current])}</div>${current.id === 'old_windows' && current.items.length ? button('Open Storage settings', 'data-settings="temp_files"') : ''}${current.items.length > 8 ? `<input type="search" id="careFilter" aria-label="Filter by name or folder" placeholder="Filter" value="${esc(filter)}">` : ''}</header>
       <div class="sc-list">${rows || `<p class="small">${term ? 'No matches.' : VIEWS[name].empty}</p>`}${current.truncated ? '<p class="small">Showing the first 400 items.</p>' : ''}</div>
-      </section></div><footer class="sc-footer"><span>${plural(picked.length, 'item')} selected</span>${round('Clean', 'data-do="run"', picked.length ? '' : 'disabled')}<b>${bytes(size(picked))}</b></footer>`;
+      </section></div><footer class="sc-footer"><span>${plural(picked.length, 'item')} selected</span>${round('Clean', 'data-do="run"', picked.length && busy !== 'close' ? '' : 'disabled')}<b>${bytes(size(picked))}</b></footer>`;
   }
 
   function manage(name){
@@ -426,6 +486,8 @@ ${warnings.map(text => `<div class="flow-clean-alert">${esc(text)}</div>`).join(
     if(d.do) DO[d.do]();
     else if(d.open){ finished = null; open(d.open); }
     else if(d.manage !== undefined){ managing = section(); filter = ''; if(d.manage) active[managing] = d.manage; swap(); }
+    else if(d.close !== undefined) confirmClose(d.close ? result.categories.filter(c => c.id === d.close) : inView('cleanup'));
+    else if(d.keep){ event.preventDefault(); keep(d.keep); }
     else if(d.clean) confirmClean(inView(section()).filter(c => c.id === d.clean));
     else if(d.pageLink) navigatePage(d.pageLink);
     else if(d.pick){

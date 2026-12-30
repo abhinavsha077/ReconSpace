@@ -215,6 +215,17 @@ class CrossMachinePrivacyTests(unittest.TestCase):
         self.assertIn("<SCAN_ROOT>", redacted["top_files"][0]["path"])
         self.assertFalse(redacted["privacy_redaction_summary"]["formal_anonymization_guarantee"])
 
+    def test_a_user_name_inside_a_placeholder_is_left_alone(self):
+        from reconspace.privacy import redact_report
+
+        with mock.patch.dict(os.environ, {"USERNAME": "Root", "COMPUTERNAME": "SCAN"}):
+            redacted = redact_report({
+                "stats": {"root": r"D:\Cases\Client-A"},
+                "top_files": [{"path": r"D:\Cases\Client-A\root\notes on root.txt"}],
+            })
+        self.assertEqual(redacted["stats"]["root"], "<SCAN_ROOT>")
+        self.assertEqual(redacted["top_files"][0]["path"], r"<SCAN_ROOT>\<USER>\notes on <USER>.txt")
+
     def test_volume_root_is_preserved_but_user_profile_is_redacted(self):
         from reconspace.privacy import redact_report
 

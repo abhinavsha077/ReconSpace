@@ -132,16 +132,23 @@ def _deduplicate_pairs(pairs: list[tuple[str, str]]) -> list[tuple[str, str]]:
     return output
 
 
-def _replace_case_insensitive(value: str, source: str, replacement: str) -> str:
-    # Windows path evidence is case-insensitive. Regex substitution also handles
-    # reports produced with casing different from the current environment.
-    return re.sub(re.escape(source), lambda _m: replacement, value, flags=re.IGNORECASE)
+def _replace_sources(value: str, pairs: list[tuple[str, str]]) -> str:
+    # Windows path evidence is case-insensitive. Replaced parts are set aside, so a
+    # user called "Root" does not turn <SCAN_ROOT> into <SCAN_<USER>>.
+    parts = [value]  # text at even places, finished placeholders at odd ones
+    for source, replacement in pairs:
+        found: list[str] = []
+        for place, part in enumerate(parts):
+            pieces = [part] if place % 2 else re.split(re.escape(source), part, flags=re.IGNORECASE)
+            found.append(pieces[0])
+            for piece in pieces[1:]:
+                found += [replacement, piece]
+        parts = found
+    return "".join(parts)
 
 
 def _replace_text(value: str, pairs: list[tuple[str, str]]) -> str:
-    out = value
-    for source, replacement in pairs:
-        out = _replace_case_insensitive(out, source, replacement)
+    out = _replace_sources(value, pairs)
 
     # Last-resort path-segment anonymization catches profiles nested under a
     # nonstandard scan root (for example an offline mounted Windows image).

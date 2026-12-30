@@ -4,13 +4,15 @@ from pathlib import Path
 
 
 # The only modules allowed to change the PC. Everything else in the package must stay read-only.
-MUTATING_MODULES = {"runner.py", "debloat.py", "maintenance.py", "startup.py", "apps.py"}
+MUTATING_MODULES = {"runner.py", "debloat.py", "maintenance.py", "startup.py", "apps.py", "restore.py"}
+# These write and delete only ReconSpace's own files in %LOCALAPPDATA%\\ReconSpace.
+OWN_FILES_MODULES = {"history.py", "localstore.py"}
 
 
 class SafetyRegressionTests(unittest.TestCase):
     def test_no_destructive_apis_in_scanner_package(self):
         root = Path(__file__).resolve().parents[1] / "reconspace"
-        source = "\n".join(p.read_text(encoding="utf-8") for p in root.glob("*.py") if p.name not in MUTATING_MODULES)
+        source = "\n".join(p.read_text(encoding="utf-8") for p in root.glob("*.py") if p.name not in MUTATING_MODULES | OWN_FILES_MODULES)
         banned_patterns = {
             r"\bos\.remove\s*\(": "os.remove",
             r"\bos\.unlink\s*\(": "os.unlink",

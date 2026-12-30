@@ -27,7 +27,7 @@ echo [2/3] Installing PyInstaller 6.x inside the isolated build environment...
 if errorlevel 1 goto :failed
 
 echo [3/3] Building one-file ReconSpace.exe...
-".build-venv\Scripts\python.exe" -m PyInstaller --noconfirm --clean --onefile --name ReconSpace launcher.py
+".build-venv\Scripts\python.exe" -m PyInstaller --noconfirm --clean --onefile --collect-data reconspace --name ReconSpace launcher.py
 if errorlevel 1 goto :failed
 
 echo.

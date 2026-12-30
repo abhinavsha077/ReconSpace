@@ -9,6 +9,7 @@ import os
 import secrets
 import sys
 import threading
+import time
 import webbrowser
 from functools import lru_cache
 from importlib.resources import files
@@ -33,9 +34,9 @@ from .maintenance import get_all_maintenance_status, get_ram_info, purge_standby
 from .duplicates import DuplicateScanCancelled
 from .windows_collectors import start_detached
 from .engine import AuditConfig, PROFILE_DEFAULTS, run_audit
-from .runner import empty_recycle_bin, execute_action_pipeline, protect_last_copies, query_recycle_bin
+from .runner import empty_recycle_bin, execute_action_pipeline, protect_last_copies, query_recycle_bin, recording
 from .scanner import ScanCancelled
-from . import apps, careactions, carehost, history, quickclean, smartcare, startup
+from . import apps, careactions, carehost, history, keeplist, quickclean, restore, smartcare, startup
 from .actions import (
     build_action_plan,
     execute_action_plan,
@@ -999,16 +1000,50 @@ async function loadActivity(){
     const found=await rsApi('/api/history');
     $('#activityTotal').textContent=found.freed_bytes?`${bytes(found.freed_bytes)} freed in total.`:found.entries.length?'No space freed yet. That happens when you empty the Recycle Bin.':'Nothing has been cleaned or changed yet.';
     host.hidden=!found.entries.length;
-    host.innerHTML=found.entries.map(e=>`<div><b>${esc(e.title)}</b><small>${esc(new Date(e.time*1000).toLocaleString())}</small><span>${e.freed_bytes?`${bytes(e.freed_bytes)} freed`:e.moved_bytes?`${bytes(e.moved_bytes)} moved`:''}</span></div>`).join('');
+    host.innerHTML=found.entries.map(e=>`<div><b>${esc(e.title)}</b><small>${esc(new Date(e.time*1000).toLocaleString())}</small><span>${e.freed_bytes?`${bytes(e.freed_bytes)} freed`:e.moved_bytes?`${bytes(e.moved_bytes)} moved`:''}</span>${e.can_restore?`<button type="button" class="pill" onclick="confirmPutBack('${esc(e.id)}')" aria-label="Put back: ${esc(e.title)}">Put back…</button>`:''}</div>`).join('');
+    const kept=(await rsApi('/api/keep')).items;
+    $('#keptButton').hidden=!kept.length;
+    $('#keptButton').textContent=`Kept items (${kept.length})`;
   }catch(error){$('#activityTotal').textContent=error.message;}
+}
+const MAX_LISTED=200;
+const listedPaths=(rows,line)=>rows.slice(0,MAX_LISTED).map(line).join('')+(rows.length>MAX_LISTED?`<div class="flow-clean-path"><span>And ${(rows.length-MAX_LISTED).toLocaleString()} more</span></div>`:'');
+// Shows what one cleanup moved, and moves it back out of the Recycle Bin.
+async function confirmPutBack(id){
+  try{
+    const {items}=await rsApi('/api/history/receipt?id='+encodeURIComponent(id)),count=`${items.length.toLocaleString()} item${items.length===1?'':'s'}`;
+    rsDialog(`<h2>Put back ${count}?</h2><p>They return from the Recycle Bin to where they were. Nothing is overwritten.</p><div class="flow-clean-preview sc-preview">${listedPaths(items,([path,size])=>`<div class="flow-clean-path"><span>${bytes(size)}</span><code>${esc(path)}</code></div>`)}</div><div class="flow-dialog-actions"><button type="button" class="secondary" onclick="rsCloseDialog()">Cancel</button><button type="button" class="primary" id="putBackButton">Put back</button></div>`);
+    $('#putBackButton').onclick=()=>putBack(id);
+  }catch(error){rsMessage('Could not open this cleanup',error.message);}
+}
+async function putBack(id){
+  const go=$('#putBackButton');go.disabled=true;go.textContent='Putting back…';
+  try{
+    const done=await rsApi('/api/history/restore',{id,confirm:true}),left=done.items.filter(x=>!x.ok);
+    rsDialog(`<h2>${left.length?`${done.restored.toLocaleString()} of ${done.total.toLocaleString()} put back`:'Everything is back'}</h2><p>${done.restored?`${bytes(done.restored_bytes)} returned to where it was.`:'Nothing was changed.'}</p>${left.length?`<div class="flow-clean-preview sc-preview">${listedPaths(left,x=>`<div class="flow-clean-path"><span>${esc(x.detail)}</span><code>${esc(x.path)}</code></div>`)}</div>`:''}<div class="flow-dialog-actions"><button type="button" class="primary" onclick="rsCloseDialog()">Done</button></div>`);
+  }catch(error){rsMessage('Could not put these back',error.message);}
+  if($('#activityList'))loadActivity();
+}
+// Everything the person chose to keep. Removing a line only means it can be suggested again.
+async function showKept(){
+  try{
+    const kept=(await rsApi('/api/keep')).items;
+    if($('#activityList'))loadActivity();
+    if(!kept.length){rsCloseDialog();return;}
+    rsDialog(`<h2>Kept items</h2><p>These are never suggested or cleaned. Remove one to have it suggested again.</p><div class="flow-clean-preview sc-preview kept-list">${kept.map(k=>`<div><code>${esc(k.path)}</code><button type="button" class="pill" onclick="releaseKept('${esc(k.id)}')" aria-label="Remove ${esc(k.path)} from this list">Remove</button></div>`).join('')}</div><div class="flow-dialog-actions"><button type="button" class="primary" onclick="rsCloseDialog()">Done</button></div>`);
+  }catch(error){rsMessage('Could not read your kept items',error.message);}
+}
+async function releaseKept(id){
+  try{await rsApi('/api/keep/release',{id});}catch(error){rsMessage('Could not remove it',error.message);return;}
+  showKept();
 }
 // What each section offers before anything is scanned: headline, text, then icon, title and detail.
 const LANDINGS={
- cleanup:['Cleanup','Clear out temporary files, caches and old logs.',[['clean','System junk','Temporary files, crash reports and logs'],['applications','Browser and app caches','Sign-ins, bookmarks and history stay'],['activity','Easy to undo','Everything goes to the Recycle Bin first']]],
+ cleanup:['Cleanup','Clear out temporary files, caches and old logs.',[['clean','System junk','Temporary files, crash reports and logs'],['applications','Browser and app caches','Sign-ins, bookmarks and history stay'],['activity','Easy to undo','Put any cleanup back from My Activity']]],
  protection:['Protection','See what guards this PC, and who can see or hear you.',[['protection','Microsoft Defender','Status, quick scan and definitions'],['settings','App permissions','Camera, microphone and location'],['clean','Browsing traces','History, cookies and recent files']]],
  performance:['Performance','Give your PC some breathing room.',[['manage','Startup apps','Choose what opens when you sign in'],['performance','Quick fixes','Memory, DNS, Explorer and search'],['opt','Windows tweaks','Trim background features']]],
  applications:['Applications','Keep the apps you use current, and remove the rest.',[['applications','App updates','Checked with Windows Package Manager'],['clean','Uninstaller','Including the folders apps leave behind'],['manage','Startup','Switch apps off without removing them']]],
- clutter:['My Clutter','Find the files you forgot about.',[['clutter','Large and old files','Over 100 MB, or untouched for a year'],['reports','Old downloads','Installers and archives you have used'],['applications','Duplicates','Exact copies, with one always kept']]],
+ clutter:['My Clutter','Find the files you forgot about.',[['clutter','Large and old files','Over 100 MB, or untouched for a year'],['reports','Old downloads and leftovers','Installers, removed apps and broken shortcuts'],['applications','Duplicates','Exact copies, with one always kept']]],
 };
 function landingHtml(art,title,text,points,foot){
   return `<section class="landing"><div class="landing-main"><div class="landing-art" data-parallax aria-hidden="true"><div class="parallax-object">${careArtwork(art)}</div></div><div class="landing-copy"><h2 tabindex="-1">${title}</h2><p>${text}</p><ul class="landing-points">${points.map(([i,b,s])=>`<li><i>${cmmIcon(i,20)}</i><span><b>${b}</b><small>${s}</small></span></li>`).join('')}</ul></div></div><div class="landing-foot">${foot}</div></section>`;
@@ -1041,7 +1076,7 @@ function applyPage(name,updateHistory=true,care=false){
   $('#scopeSummary').textContent=$('#root').value+' · '+$('#profile').value+' audit';
   const intro=$('#moduleIntro');
   intro.classList.toggle('hidden',name==='home'||name==='settings');
-  intro.innerHTML=careView?SmartCare.html():name==='tools'?toolsHtml():name==='activity'?'<section class="tools-page"><h2 tabindex="-1">My Activity</h2><p id="activityTotal" role="status">Loading…</p><div id="activityList" class="activity-list" hidden></div></section>':`<section class="module-banner">${TOOLS[name]?'<button type="button" class="care-back" onclick="navigatePage(\'tools\')">‹ My Tools</button>':''}<span class="module-symbol">${careArtwork({benchmark:'protection',optimizer:'performance',quick:'cleanup',manage:'applications'}[name]||name)}</span><div><h2>${page.title}</h2><p>${page.description}</p></div>${['quick','manage','optimizer','benchmark'].includes(name)?'':`<button type="button" class="secondary" onclick="navigatePage('settings')">Configure scan</button>`}</section>${name==='quick'?QuickClean.html():name==='manage'?AppsStartup.html():name==='benchmark'?getBenchmarkDashboardHtml():(name==='optimizer'?getOptimizerDashboardHtml():(!REPORT?(name==='ai'?getPreScanHub(name):moduleWelcome(name)):''))}`;
+  intro.innerHTML=careView?SmartCare.html():name==='tools'?toolsHtml():name==='activity'?'<section class="tools-page"><h2 tabindex="-1">My Activity</h2><div class="activity-head"><p id="activityTotal" role="status">Loading…</p><button type="button" class="pill" id="keptButton" onclick="showKept()" hidden></button></div><div id="activityList" class="activity-list" hidden></div></section>':`<section class="module-banner">${TOOLS[name]?'<button type="button" class="care-back" onclick="navigatePage(\'tools\')">‹ My Tools</button>':''}<span class="module-symbol">${careArtwork({benchmark:'protection',optimizer:'performance',quick:'cleanup',manage:'applications'}[name]||name)}</span><div><h2>${page.title}</h2><p>${page.description}</p></div>${['quick','manage','optimizer','benchmark'].includes(name)?'':`<button type="button" class="secondary" onclick="navigatePage('settings')">Configure scan</button>`}</section>${name==='quick'?QuickClean.html():name==='manage'?AppsStartup.html():name==='benchmark'?getBenchmarkDashboardHtml():(name==='optimizer'?getOptimizerDashboardHtml():(!REPORT?(name==='ai'?getPreScanHub(name):moduleWelcome(name)):''))}`;
   $('#summary').classList.toggle('hidden',!REPORT||name==='settings'||name==='home'||name==='benchmark'||name==='optimizer'||name==='quick'||name==='manage'||name==='tools'||name==='activity'||careView);
   $$('.tab').forEach(el=>el.classList.toggle('hidden',!views.includes(el.dataset.view)));
   const guided=CareFlow.enterPage(careView?'care':name);
@@ -3950,7 +3985,17 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json({"ok": True, "items": apps.public(apps.list_apps())})
             return
         if parsed.path == "/api/history":
+            recycle_bin = query_recycle_bin()  # it may have been emptied in Windows itself
+            if recycle_bin.get("ok") and not recycle_bin["item_count"]:
+                history.drop_all_receipts()
             self._send_json(history.summary())
+            return
+        if parsed.path == "/api/history/receipt":
+            found = history.receipt(parse_qs(parsed.query).get("id", [""])[0])
+            self._send_json({"ok": True, "items": found["items"]} if found else {"ok": False, "error": "There is no record of what this cleanup moved."}, 200 if found else 404)
+            return
+        if parsed.path == "/api/keep":
+            self._send_json({"ok": True, "items": keeplist.public()})
             return
         if parsed.path == "/api/recycle-bin":
             self._send_json({"ok": True, "recycle_bin": query_recycle_bin(), "drives": quickclean.drive_space()})
@@ -4018,13 +4063,24 @@ class Handler(BaseHTTPRequestHandler):
 
         self._send_json({"error": "not found"}, 404)
 
+    def _refuse(self, error: str) -> None:
+        """Answer 403. A body left unread makes Windows drop the connection, and the answer with it."""
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if 0 < length <= 64 * 1024:
+                self.connection.settimeout(5)
+                self.rfile.read(length)
+        except (OSError, ValueError):
+            pass
+        self._send_json({"error": error}, 403)
+
     def do_POST(self) -> None:
         parsed = urlparse(self.path)
         if not self._host_ok():
-            self._send_json({"error": "unexpected host name"}, 403)
+            self._refuse("unexpected host name")
             return
         if not self._token_ok():
-            self._send_json({"error": "invalid local session token"}, 403)
+            self._refuse("invalid local session token")
             return
 
         if parsed.path == "/api/cancel":
@@ -4156,13 +4212,15 @@ class Handler(BaseHTTPRequestHandler):
                 groups += [g for g in body.get("duplicates") or [] if isinstance(g, dict)]
                 text = [path for path in paths if isinstance(path, str) and path.strip()]
                 allowed, held = protect_last_copies(text, groups)
-                result = execute_action_pipeline(allowed, dry_run=False, confirm=True)
+                started = time.time()
+                with recording() as moved:
+                    result = execute_action_pipeline(allowed, dry_run=False, confirm=True)
                 done = [a for a in result["actions"] if a["status"] == "SUCCESS_RECYCLED"]
                 rejected = [{"path": a["path"], "reason": a["detail"]} for a in result["actions"] if a["status"] != "SUCCESS_RECYCLED"]
                 rejected += held + [{"path": str(path or ""), "reason": "Invalid or empty path"} for path in paths if path not in text]
                 recycled = [a["path"] for a in done]
                 if done:
-                    history.record("clean", f"{len(done)} reviewed item{'' if len(done) == 1 else 's'}", moved_bytes=result["total_freed_bytes"])
+                    history.record("clean", f"{len(done)} reviewed item{'' if len(done) == 1 else 's'}", moved_bytes=result["total_freed_bytes"], moved=moved, started=started)
                 with STATE.lock:
                     if STATE.report:
                         _forget_recycled(STATE.report, {os.path.normcase(path) for path in recycled})
@@ -4226,9 +4284,11 @@ class Handler(BaseHTTPRequestHandler):
         if parsed.path == "/api/apps/leftovers/clean":
             def remove_leftovers() -> dict:
                 body = self._body()
-                result = apps.clean_leftovers(str(body.get("id") or ""), confirm=body.get("confirm") is True)
+                started = time.time()
+                with recording() as moved:
+                    result = apps.clean_leftovers(str(body.get("id") or ""), confirm=body.get("confirm") is True)
                 if result["ok"]:
-                    history.record("clean", f"Leftovers of {result['name']}", moved_bytes=result["moved_bytes"])
+                    history.record("clean", f"Leftovers of {result['name']}", moved_bytes=result["moved_bytes"], moved=moved, started=started)
                 return result
             self._change(remove_leftovers)
             return
@@ -4246,6 +4306,44 @@ class Handler(BaseHTTPRequestHandler):
                 CARE.report_cleaned([])
                 return careactions.clean_selected(scan, ids, confirm=body.get("confirm") is True, progress=CARE.report_cleaned)
             self._change(care_clean)
+            return
+
+        if parsed.path == "/api/care/close-apps":
+            def close_programs() -> dict:
+                body = self._body()
+                programs = body.get("programs")
+                if not isinstance(programs, list) or not all(isinstance(name, str) for name in programs):
+                    raise ValueError("programs must be a list of names")
+                with CARE.lock:
+                    scan = CARE.result
+                if scan is None or body.get("scan_id") != scan.scan_id:
+                    return {"ok": False, "error": "These results are out of date. Scan again."}
+                return careactions.close_apps(scan, programs, confirm=body.get("confirm") is True)
+            self._change(close_programs)
+            return
+
+        if parsed.path == "/api/care/keep":
+            def keep() -> dict:
+                body = self._body()
+                with CARE.lock:
+                    scan = CARE.result
+                if scan is None or body.get("scan_id") != scan.scan_id:
+                    return {"ok": False, "error": "These results are out of date. Scan again."}
+                return careactions.keep_item(scan, str(body.get("id") or ""))
+            self._change(keep)
+            return
+
+        if parsed.path == "/api/keep/release":
+            def release() -> dict:
+                return keeplist.release(str(self._body().get("id") or ""))
+            self._change(release)
+            return
+
+        if parsed.path == "/api/history/restore":
+            def put_back() -> dict:
+                body = self._body()
+                return restore.restore(str(body.get("id") or ""), confirm=body.get("confirm") is True)
+            self._change(put_back)
             return
 
         if parsed.path == "/api/care/scan":
